@@ -1,0 +1,143 @@
+"""参加者向けの画面: トップ・問題・提出・順位表。"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import config
+from ..auth import current_team, is_admin
+from ..contest import can_submit, can_view_problems, get_contest, list_problems
+from ..db import get_db
+from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
+from ..judge.worker import worker
+from ..models import AC, Problem, Submission
+from ..standings import compute_standings
+from ..web import flash, redirect, render
+
+router = APIRouter()
+
+
+@router.get("/")
+def home(request: Request, db: Session = Depends(get_db)):
+    return render(request, db, "home.html")
+
+
+def _solved_ids(db: Session, team) -> set[int]:
+    if team is None:
+        return set()
+    q = select(Submission.problem_id).where(Submission.team_id == team.id, Submission.status == AC)
+    return set(db.scalars(q))
+
+
+@router.get("/problems")
+def problems(request: Request, db: Session = Depends(get_db)):
+    contest = get_contest(db)
+    if not can_view_problems(contest, is_admin(request)):
+        flash(request, "問題はコンテスト開始後に公開されます。", "warn")
+        return redirect("/")
+    team = current_team(request, db)
+    return render(
+        request, db, "problems.html", problems=list_problems(db), solved=_solved_ids(db, team)
+    )
+
+
+@router.get("/problems/{problem_id}")
+def problem_detail(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    contest = get_contest(db)
+    if not can_view_problems(contest, is_admin(request)):
+        flash(request, "問題はコンテスト開始後に公開されます。", "warn")
+        return redirect("/")
+    problem = db.get(Problem, problem_id)
+    if problem is None:
+        raise HTTPException(404)
+    return render(request, db, "problem.html", problem=problem)
+
+
+@router.get("/submit")
+def submit_form(request: Request, problem_id: int | None = None, db: Session = Depends(get_db)):
+    if current_team(request, db) is None:
+        flash(request, "提出するにはチームでログインしてください。", "warn")
+        return redirect("/login")
+    contest = get_contest(db)
+    if not can_view_problems(contest, is_admin(request)):
+        flash(request, "コンテスト開始前です。", "warn")
+        return redirect("/")
+    return render(
+        request, db, "submit.html", problems=list_problems(db), selected=problem_id, source=""
+    )
+
+
+@router.post("/submit")
+async def submit(
+    request: Request,
+    problem_id: int = Form(...),
+    language: str = Form(DEFAULT_LANGUAGE),
+    source: str = Form(""),
+    source_file: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+):
+    team = current_team(request, db)
+    if team is None:
+        flash(request, "提出するにはチームでログインしてください。", "warn")
+        return redirect("/login")
+    contest = get_contest(db)
+    if not can_submit(contest, is_admin(request)):
+        flash(request, "現在は提出できません（コンテスト時間外です）。", "error")
+        return redirect("/")
+    problem = db.get(Problem, problem_id)
+    if problem is None or language not in LANGUAGES:
+        flash(request, "問題または言語が不正です。", "error")
+        return redirect("/submit")
+
+    if source_file is not None and source_file.filename:
+        raw = await source_file.read(config.MAX_SOURCE_BYTES + 1)
+        source = raw.decode("utf-8", errors="replace").lstrip("﻿")
+    source = source.replace("\r\n", "\n")
+
+    error = None
+    if not source.strip():
+        error = "ソースコードが空です。"
+    elif len(source.encode("utf-8")) > config.MAX_SOURCE_BYTES:
+        error = f"ソースコードが大きすぎます（上限 {config.MAX_SOURCE_BYTES // 1024} KB）。"
+    if error:
+        flash(request, error, "error")
+        return render(
+            request, db, "submit.html", status_code=400,
+            problems=list_problems(db), selected=problem_id, source=source,
+        )
+
+    sub = Submission(team_id=team.id, problem_id=problem.id, language=language, source=source)
+    db.add(sub)
+    db.commit()
+    worker.wake()
+    return redirect(f"/submissions/{sub.id}")
+
+
+@router.get("/submissions")
+def my_submissions(request: Request, db: Session = Depends(get_db)):
+    team = current_team(request, db)
+    if team is None:
+        return redirect("/login")
+    subs = db.scalars(
+        select(Submission)
+        .where(Submission.team_id == team.id)
+        .order_by(Submission.id.desc())
+        .limit(300)
+    ).all()
+    return render(request, db, "submissions.html", submissions=subs, title="自分の提出")
+
+
+@router.get("/submissions/{submission_id}")
+def submission_detail(submission_id: int, request: Request, db: Session = Depends(get_db)):
+    sub = db.get(Submission, submission_id)
+    team = current_team(request, db)
+    if sub is None or not (is_admin(request) or (team is not None and team.id == sub.team_id)):
+        raise HTTPException(404)
+    return render(request, db, "submission.html", sub=sub)
+
+
+@router.get("/standings")
+def standings(request: Request, db: Session = Depends(get_db)):
+    problems, rows = compute_standings(db)
+    return render(request, db, "standings.html", problems=problems, rows=rows)

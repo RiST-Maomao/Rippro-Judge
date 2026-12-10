@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+from .timeutil import utcnow
+
+# 判定結果
+WJ = "WJ"  # 待機中
+JUDGING = "JUDGING"
+AC = "AC"
+WA = "WA"
+CE = "CE"
+RE = "RE"
+TLE = "TLE"
+IE = "IE"  # 内部エラー（テストケース未登録など）
+PENDING_STATUSES = (WJ, JUDGING)
+
+
+class Contest(Base):
+    """開催中のコンテスト（1 行のみ使う）。"""
+
+    __tablename__ = "contest"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="Rippro コンテスト")
+    start_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    end_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    registration_open: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Team(Base):
+    __tablename__ = "team"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    submissions: Mapped[list[Submission]] = relationship(
+        back_populates="team", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Problem(Base):
+    __tablename__ = "problem"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    label: Mapped[str] = mapped_column(String(16))  # A, B, C ...
+    title: Mapped[str] = mapped_column(String(200))
+    statement: Mapped[str] = mapped_column(Text, default="")
+    points: Mapped[int] = mapped_column(Integer, default=100)
+    time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
+    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+
+    testcases: Mapped[list[Testcase]] = relationship(
+        back_populates="problem", cascade="all, delete-orphan", passive_deletes=True
+    )
+    submissions: Mapped[list[Submission]] = relationship(
+        back_populates="problem", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Testcase(Base):
+    __tablename__ = "testcase"
+    __table_args__ = (UniqueConstraint("problem_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    problem_id: Mapped[int] = mapped_column(ForeignKey("problem.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # Render 無料プランは永続ディスクが無いので、テストケースも DB に保存する。
+    input_data: Mapped[bytes] = mapped_column(LargeBinary)
+    output_data: Mapped[bytes] = mapped_column(LargeBinary)
+
+    problem: Mapped[Problem] = relationship(back_populates="testcases")
+
+
+class Submission(Base):
+    __tablename__ = "submission"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("team.id", ondelete="CASCADE"), index=True)
+    problem_id: Mapped[int] = mapped_column(ForeignKey("problem.id", ondelete="CASCADE"), index=True)
+    language: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default=WJ, index=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    judged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    compile_message: Mapped[str] = mapped_column(Text, default="")
+
+    team: Mapped[Team] = relationship(back_populates="submissions")
+    problem: Mapped[Problem] = relationship(back_populates="submissions")
+    results: Mapped[list[SubmissionResult]] = relationship(
+        back_populates="submission",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="SubmissionResult.id",
+    )
+
+
+class SubmissionResult(Base):
+    """テストケースごとの結果。"""
+
+    __tablename__ = "submission_result"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("submission.id", ondelete="CASCADE"), index=True
+    )
+    testcase_name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(16))
+    time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    submission: Mapped[Submission] = relationship(back_populates="results")

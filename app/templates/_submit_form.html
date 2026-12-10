@@ -1,0 +1,23 @@
+<form method="post" action="/submit" enctype="multipart/form-data" class="form">
+  {% if problems is defined %}
+  <label>問題
+    <select name="problem_id" required>
+      {% for p in problems %}
+        <option value="{{ p.id }}" {{ 'selected' if p.id == selected }}>{{ p.label }} - {{ p.title }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% else %}
+  <input type="hidden" name="problem_id" value="{{ selected }}">
+  {% endif %}
+  <label>言語
+    <select name="language">
+      {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}">{{ lang.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>ソースコード
+    <textarea name="source" rows="18" spellcheck="false" class="code" placeholder="#include <bits/stdc++.h>&#10;using namespace std;&#10;&#10;int main() {&#10;    &#10;}">{{ source }}</textarea>
+  </label>
+  <label>またはファイルを選択 <input type="file" name="source_file" accept=".cpp,.cc,.cxx,.txt"></label>
+  <button class="btn" type="submit">提出する</button>
+</form>

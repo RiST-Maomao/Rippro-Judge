@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ contest.name }}{% endblock %} - Rippro Judge</title>
+  <link rel="stylesheet" href="/static/style.css">
+  {% block head %}{% endblock %}
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="/">{{ contest.name }}</a>
+    <nav class="nav">
+      <a href="/problems">問題</a>
+      <a href="/submit">提出</a>
+      {% if team %}<a href="/submissions">自分の提出</a>{% endif %}
+      <a href="/standings">順位表</a>
+      {% if is_admin %}<a class="nav-admin" href="/admin">管理</a>{% endif %}
+    </nav>
+    <div class="account">
+      {% if team %}
+        <span class="team-name">{{ team.name }}</span>
+        <form method="post" action="/logout" class="inline"><button class="link">ログアウト</button></form>
+      {% else %}
+        <a href="/login">ログイン</a>
+        {% if contest.registration_open %}<a class="btn btn-small" href="/register">チーム登録</a>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  {% for category, message in flashes %}
+    <div class="flash flash-{{ category }}">{{ message }}</div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="wrap footer">
+  Rippro Judge
+  {% if not is_admin %}· <a href="/admin/login">管理者ログイン</a>{% else %}·
+    <form method="post" action="/admin/logout" class="inline"><button class="link">管理者ログアウト</button></form>
+  {% endif %}
+</footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>

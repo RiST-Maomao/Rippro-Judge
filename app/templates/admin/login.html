@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}管理者ログイン{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>管理者ログイン</h1>
+  {% if enabled %}
+  <form method="post" action="/admin/login" class="form">
+    <label>管理パスワード<input type="password" name="password" required autofocus></label>
+    <button class="btn" type="submit">ログイン</button>
+  </form>
+  {% else %}
+  <p>環境変数 <code>ADMIN_PASSWORD</code> が設定されていないため、管理画面は無効です。</p>
+  {% endif %}
+</section>
+{% endblock %}

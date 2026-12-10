@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+from . import config
+
+_connect_args: dict = {}
+if config.DATABASE_URL.startswith("sqlite"):
+    _connect_args = {"check_same_thread": False, "timeout": 30}
+    _path = config.DATABASE_URL.split("///", 1)[-1]
+    if _path and _path != ":memory:":
+        Path(_path).parent.mkdir(parents=True, exist_ok=True)
+
+engine = create_engine(config.DATABASE_URL, connect_args=_connect_args, pool_pre_ping=True)
+
+if engine.dialect.name == "sqlite":
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_fk(dbapi_conn, _record):  # ON DELETE CASCADE を有効にする
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

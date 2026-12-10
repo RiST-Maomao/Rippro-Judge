@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}管理{% endblock %}
+{% block content %}
+<h1>管理</h1>
+<nav class="subnav">
+  <a href="/admin">コンテスト・問題</a>
+  <a href="/admin/teams">チーム（{{ team_count }}）</a>
+  <a href="/admin/submissions">全ての提出（{{ submission_count }}）</a>
+</nav>
+
+<section class="card">
+  <h2>コンテスト設定</h2>
+  <form method="post" action="/admin/contest" class="form grid2">
+    <label class="span2">コンテスト名<input name="name" value="{{ contest.name }}" required></label>
+    <label>開始時刻（JST）<input type="datetime-local" name="start_at" value="{{ contest.start_at|input_dt }}"></label>
+    <label>終了時刻（JST・空欄なら終了なし）<input type="datetime-local" name="end_at" value="{{ contest.end_at|input_dt }}"></label>
+    <label class="check span2"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> チーム登録を受け付ける</label>
+    <div class="span2"><button class="btn" type="submit">保存</button>
+      <span class="muted">現在: {{ PHASE_LABELS[phase] }}</span></div>
+  </form>
+  <p class="muted small">開始前は参加者に問題が公開されません。管理者は開始前でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>問題</h2>
+    <a class="btn btn-small" href="/admin/problems/new">問題を追加</a>
+  </div>
+  {% if problems %}
+  <table class="table">
+    <thead><tr><th></th><th>問題名</th><th class="num">点数</th><th class="num">TL</th><th class="num">テストケース</th><th></th></tr></thead>
+    <tbody>
+    {% for p in problems %}
+      <tr>
+        <td class="label">{{ p.label }}</td>
+        <td>{{ p.title }}</td>
+        <td class="num">{{ p.points }}</td>
+        <td class="num">{{ p.time_limit_ms }} ms</td>
+        <td class="num">{% set n = case_counts.get(p.id, 0) %}{% if n %}{{ n }}{% else %}<span class="danger">0（未登録）</span>{% endif %}</td>
+        <td><a href="/admin/problems/{{ p.id }}">編集・テストケース</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">問題がまだありません。</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}問題{% endblock %}
+{% block content %}
+<h1>問題</h1>
+{% if not problems %}
+  <p class="muted">問題はまだありません。</p>
+{% else %}
+<table class="table">
+  <thead><tr><th></th><th>問題名</th><th class="num">点数</th><th class="num">実行時間制限</th><th class="num">メモリ制限</th><th></th></tr></thead>
+  <tbody>
+  {% for p in problems %}
+    <tr class="{{ 'solved' if p.id in solved }}">
+      <td class="label">{{ p.label }}</td>
+      <td><a href="/problems/{{ p.id }}">{{ p.title }}</a>{% if p.id in solved %} <span class="verdict v-ac">AC</span>{% endif %}</td>
+      <td class="num">{{ p.points }}</td>
+      <td class="num">{{ "%.1f"|format(p.time_limit_ms / 1000) }} 秒</td>
+      <td class="num">{{ p.memory_limit_mb }} MB</td>
+      <td><a class="btn btn-small" href="/submit?problem_id={{ p.id }}">提出</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

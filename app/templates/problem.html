@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ problem.label }} - {{ problem.title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.getElementById('statement'), {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false})"></script>
+{% endblock %}
+{% block content %}
+<h1><span class="label">{{ problem.label }}</span> {{ problem.title }}</h1>
+<p class="meta">
+  点数: <strong>{{ problem.points }}</strong> ·
+  実行時間制限: {{ "%.1f"|format(problem.time_limit_ms / 1000) }} 秒 ·
+  メモリ制限: {{ problem.memory_limit_mb }} MB
+</p>
+<article id="statement" class="card statement">
+  {{ problem.statement|statement }}
+</article>
+
+<section class="card">
+  <h2>提出</h2>
+  {% if team %}
+    {% set selected = problem.id %}{% set source = "" %}
+    {% include "_submit_form.html" %}
+  {% else %}
+    <p>提出するには <a href="/login">ログイン</a> してください。</p>
+  {% endif %}
+</section>
+{% endblock %}

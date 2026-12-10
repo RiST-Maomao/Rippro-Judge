@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import verdict %}
+{% block title %}{{ title }}{% endblock %}
+{% block head %}
+{% if submissions|selectattr("status", "in", PENDING_STATUSES)|list %}<meta http-equiv="refresh" content="3">{% endif %}
+{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% if not submissions %}
+  <p class="muted">提出はまだありません。</p>
+{% else %}
+<table class="table">
+  <thead><tr>
+    <th>#</th><th>提出時刻</th>{% if show_team %}<th>チーム</th>{% endif %}<th>問題</th><th>言語</th><th>結果</th><th class="num">実行時間</th><th></th>
+  </tr></thead>
+  <tbody>
+  {% for s in submissions %}
+    <tr>
+      <td>{{ s.id }}</td>
+      <td>{{ s.submitted_at|jst }}</td>
+      {% if show_team %}<td>{{ s.team.name }}</td>{% endif %}
+      <td>{{ s.problem.label }} - {{ s.problem.title }}</td>
+      <td>{{ LANGUAGES[s.language].label if s.language in LANGUAGES else s.language }}</td>
+      <td>{{ verdict(s.status) }}</td>
+      <td class="num">{% if s.time_ms is not none %}{{ s.time_ms }} ms{% endif %}</td>
+      <td><a href="/submissions/{{ s.id }}">詳細</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

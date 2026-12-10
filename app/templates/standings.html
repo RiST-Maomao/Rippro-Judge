@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}順位表{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block content %}
+<h1>順位表</h1>
+<p class="muted">30 秒ごとに自動更新されます。時間はコンテスト開始からの経過時間です。</p>
+{% if not rows %}
+  <p class="muted">チームがまだ登録されていません。</p>
+{% else %}
+<div class="scroll-x">
+<table class="table standings">
+  <thead>
+    <tr>
+      <th class="num">順位</th><th>チーム</th><th class="num">得点</th>
+      {% for p in problems %}<th class="cell-h" title="{{ p.title }}">{{ p.label }}<br><small>{{ p.points }}</small></th>{% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    <tr class="{{ 'me' if team and team.id == row.team.id }}">
+      <td class="num">{{ row.rank }}</td>
+      <td class="team">{{ row.team.name }}</td>
+      <td class="num score">{{ row.score }}<br><small>{{ row.last_ac|elapsed }}</small></td>
+      {% for p in problems %}{% set c = row.cells[p.id] %}
+        <td class="cell {{ 'ac' if c.solved else ('wa' if c.wrong else '') }}">
+          {% if c.solved %}
+            <span class="pts">{{ p.points }}</span>{% if c.wrong %} <span class="wrong">({{ c.wrong }})</span>{% endif %}<br>
+            <small>{{ c.elapsed|elapsed }}</small>
+          {% elif c.wrong %}
+            <span class="wrong">({{ c.wrong }})</span>
+          {% endif %}
+          {% if c.pending and not c.solved %}<small class="muted">?</small>{% endif %}
+        </td>
+      {% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted small">(n) は AC するまでの誤答数（CE を除く）。? はジャッジ待ちの提出があることを表します。</p>
+{% endif %}
+{% endblock %}

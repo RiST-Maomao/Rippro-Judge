@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}{{ "問題の追加" if is_new else "問題の編集" }}{% endblock %}
+{% block content %}
+<p><a href="/admin">← 管理に戻る</a></p>
+<h1>{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}</h1>
+
+<section class="card">
+  <form method="post" action="{{ '/admin/problems/new' if is_new else '/admin/problems/' ~ problem.id }}" class="form grid2">
+    <label>問題記号（A, B, ... 並び順に使用）<input name="label" value="{{ problem.label }}" maxlength="16" required></label>
+    <label>問題名<input name="title" value="{{ problem.title }}" maxlength="200" required></label>
+    <label>点数<input type="number" name="points" value="{{ problem.points }}" min="0" required></label>
+    <label>実行時間制限 (ms)<input type="number" name="time_limit_ms" value="{{ problem.time_limit_ms }}" min="100" max="20000" required></label>
+    <label>メモリ制限 (MB)<input type="number" name="memory_limit_mb" value="{{ problem.memory_limit_mb }}" min="16" max="1024" required></label>
+    <label class="span2">問題文（Markdown。数式は $...$ / $$...$$ で書けます）
+      <textarea name="statement" rows="18" class="code">{{ problem.statement }}</textarea>
+    </label>
+    <div class="span2">
+      <button class="btn" type="submit">{{ "作成" if is_new else "保存" }}</button>
+      {% if not is_new %}<a class="btn btn-ghost" href="/problems/{{ problem.id }}">参加者画面で確認</a>{% endif %}
+    </div>
+  </form>
+</section>
+
+{% if not is_new %}
+<section class="card">
+  <h2>テストケース（{{ cases|length }} 件）</h2>
+  <form method="post" action="/admin/problems/{{ problem.id }}/testcases" enctype="multipart/form-data" class="form">
+    <label>ファイルを選択（複数可・zip 可）
+      <input type="file" name="files" multiple required>
+    </label>
+    <p class="muted small">
+      <code>input1.txt</code> と <code>output1.txt</code> のように番号で対応付けます。
+      <code>xxx.in</code> / <code>xxx.out</code>、zip 内の <code>in/xxx.txt</code> / <code>out/xxx.txt</code> にも対応。
+      同じ名前のケースは上書きされます。
+    </p>
+    <button class="btn" type="submit">アップロード</button>
+  </form>
+
+  {% if cases %}
+  <table class="table">
+    <thead><tr><th>ケース名</th><th class="num">入力</th><th class="num">出力</th><th></th></tr></thead>
+    <tbody>
+    {% for c in cases %}
+      <tr>
+        <td><a href="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}">{{ c.name }}</a></td>
+        <td class="num">{{ c.input_data|length }} B</td>
+        <td class="num">{{ c.output_data|length }} B</td>
+        <td>
+          <form method="post" action="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/delete" class="inline" onsubmit="return confirm('ケース {{ c.name }} を削除しますか？')">
+            <button class="link danger">削除</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="/admin/problems/{{ problem.id }}/testcases/delete_all" class="inline" onsubmit="return confirm('全てのテストケースを削除しますか？')">
+    <button class="btn btn-small btn-ghost danger">全て削除</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>その他の操作</h2>
+  <form method="post" action="/admin/problems/{{ problem.id }}/rejudge" class="inline" onsubmit="return confirm('この問題の全提出をリジャッジしますか？')">
+    <button class="btn btn-small btn-ghost">この問題の全提出をリジャッジ</button>
+  </form>
+  <form method="post" action="/admin/problems/{{ problem.id }}/delete" class="inline" onsubmit="return confirm('問題とその提出を全て削除します。よろしいですか？')">
+    <button class="btn btn-small btn-ghost danger">問題を削除</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

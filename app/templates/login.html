@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}ログイン{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>ログイン</h1>
+  <form method="post" action="/login" class="form">
+    <label>チーム名<input name="name" value="{{ name }}" required autofocus></label>
+    <label>パスワード<input type="password" name="password" required></label>
+    <button class="btn" type="submit">ログイン</button>
+  </form>
+  {% if contest.registration_open %}<p class="muted small">チームが未登録なら <a href="/register">チーム登録</a></p>{% endif %}
+</section>
+{% endblock %}

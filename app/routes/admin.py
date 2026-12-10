@@ -1,0 +1,355 @@
+"""作問者（管理者）向けの画面。"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
+
+from .. import config
+from ..auth import hash_password, is_admin, verify_admin_password
+from ..contest import get_contest, list_problems
+from ..db import get_db
+from ..judge.worker import natural_key, worker
+from ..models import WJ, Problem, Submission, SubmissionResult, Team, Testcase
+from ..testcase_upload import collect
+from ..timeutil import parse_jst_input
+from ..web import flash, redirect, render
+
+router = APIRouter(prefix="/admin")
+
+PREVIEW_BYTES = 4096
+
+
+def _guard(request: Request):
+    if not is_admin(request):
+        return redirect("/admin/login")
+    return None
+
+
+# ---------- ログイン ----------
+
+@router.get("/login")
+def login_form(request: Request, db: Session = Depends(get_db)):
+    return render(request, db, "admin/login.html", enabled=bool(config.ADMIN_PASSWORD))
+
+
+@router.post("/login")
+def login(request: Request, password: str = Form(""), db: Session = Depends(get_db)):
+    if not verify_admin_password(password):
+        flash(request, "パスワードが違います。", "error")
+        return redirect("/admin/login")
+    request.session["admin"] = True
+    flash(request, "管理者としてログインしました。", "success")
+    return redirect("/admin")
+
+
+@router.post("/logout")
+def logout(request: Request):
+    request.session.pop("admin", None)
+    return redirect("/")
+
+
+# ---------- コンテスト設定 ----------
+
+@router.get("")
+def dashboard(request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    case_counts = dict(
+        db.execute(select(Testcase.problem_id, func.count()).group_by(Testcase.problem_id)).all()
+    )
+    return render(
+        request, db, "admin/dashboard.html",
+        problems=list_problems(db),
+        case_counts=case_counts,
+        team_count=db.scalar(select(func.count()).select_from(Team)),
+        submission_count=db.scalar(select(func.count()).select_from(Submission)),
+    )
+
+
+@router.post("/contest")
+def update_contest(
+    request: Request,
+    name: str = Form(""),
+    start_at: str = Form(""),
+    end_at: str = Form(""),
+    registration_open: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    contest = get_contest(db)
+    try:
+        start = parse_jst_input(start_at)
+        end = parse_jst_input(end_at)
+    except ValueError:
+        flash(request, "日時の形式が不正です。", "error")
+        return redirect("/admin")
+    if start and end and end <= start:
+        flash(request, "終了時刻は開始時刻より後にしてください。", "error")
+        return redirect("/admin")
+    contest.name = name.strip() or contest.name
+    contest.start_at = start
+    contest.end_at = end
+    contest.registration_open = registration_open is not None
+    db.commit()
+    flash(request, "コンテスト設定を保存しました。", "success")
+    return redirect("/admin")
+
+
+# ---------- 問題 ----------
+
+def _problem_form_values(label, title, statement, points, time_limit_ms, memory_limit_mb):
+    label, title = label.strip(), title.strip()
+    if not label or not title:
+        raise ValueError("問題記号と問題名は必須です。")
+    if points < 0:
+        raise ValueError("点数は 0 以上にしてください。")
+    if not 100 <= time_limit_ms <= 20000:
+        raise ValueError("実行時間制限は 100〜20000 ms にしてください。")
+    if not 16 <= memory_limit_mb <= 1024:
+        raise ValueError("メモリ制限は 16〜1024 MB にしてください。")
+    return dict(
+        label=label, title=title, statement=statement.replace("\r\n", "\n"), points=points,
+        time_limit_ms=time_limit_ms, memory_limit_mb=memory_limit_mb,
+    )
+
+
+@router.get("/problems/new")
+def new_problem_form(request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    blank = Problem(label="", title="", statement="", points=100, time_limit_ms=2000, memory_limit_mb=256)
+    return render(request, db, "admin/problem_form.html", problem=blank, is_new=True)
+
+
+@router.post("/problems/new")
+def create_problem(
+    request: Request,
+    label: str = Form(""),
+    title: str = Form(""),
+    statement: str = Form(""),
+    points: int = Form(100),
+    time_limit_ms: int = Form(2000),
+    memory_limit_mb: int = Form(256),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    try:
+        values = _problem_form_values(label, title, statement, points, time_limit_ms, memory_limit_mb)
+    except ValueError as e:
+        flash(request, str(e), "error")
+        return redirect("/admin/problems/new")
+    problem = Problem(**values)
+    db.add(problem)
+    db.commit()
+    flash(request, f"問題 {problem.label} を作成しました。続けてテストケースを登録してください。", "success")
+    return redirect(f"/admin/problems/{problem.id}")
+
+
+def _get_problem(db: Session, problem_id: int) -> Problem:
+    problem = db.get(Problem, problem_id)
+    if problem is None:
+        raise HTTPException(404)
+    return problem
+
+
+@router.get("/problems/{problem_id}")
+def edit_problem_form(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
+    return render(request, db, "admin/problem_form.html", problem=problem, is_new=False, cases=cases)
+
+
+@router.post("/problems/{problem_id}")
+def update_problem(
+    problem_id: int,
+    request: Request,
+    label: str = Form(""),
+    title: str = Form(""),
+    statement: str = Form(""),
+    points: int = Form(100),
+    time_limit_ms: int = Form(2000),
+    memory_limit_mb: int = Form(256),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    try:
+        values = _problem_form_values(label, title, statement, points, time_limit_ms, memory_limit_mb)
+    except ValueError as e:
+        flash(request, str(e), "error")
+        return redirect(f"/admin/problems/{problem_id}")
+    for k, v in values.items():
+        setattr(problem, k, v)
+    db.commit()
+    flash(request, "問題を保存しました。", "success")
+    return redirect(f"/admin/problems/{problem_id}")
+
+
+@router.post("/problems/{problem_id}/delete")
+def delete_problem(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    db.delete(problem)
+    db.commit()
+    flash(request, "問題を削除しました（提出も削除されました）。", "success")
+    return redirect("/admin")
+
+
+# ---------- テストケース ----------
+
+@router.post("/problems/{problem_id}/testcases")
+async def upload_testcases(
+    problem_id: int,
+    request: Request,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    raw = [(f.filename or "", await f.read()) for f in files if f.filename]
+    try:
+        pairs, warnings = collect(raw)
+    except Exception as e:  # 壊れた zip など
+        flash(request, f"読み込みに失敗しました: {e}", "error")
+        return redirect(f"/admin/problems/{problem_id}")
+
+    existing = {c.name: c for c in problem.testcases}
+    for name, (inp, out) in pairs.items():
+        if name in existing:
+            existing[name].input_data, existing[name].output_data = inp, out
+        else:
+            problem.testcases.append(Testcase(name=name, input_data=inp, output_data=out))
+    db.commit()
+    for w in warnings:
+        flash(request, w, "warn")
+    flash(request, f"{len(pairs)} 個のテストケースを登録しました。", "success" if pairs else "warn")
+    return redirect(f"/admin/problems/{problem_id}")
+
+
+@router.get("/problems/{problem_id}/testcases/{case_id}")
+def view_testcase(problem_id: int, case_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    case = db.get(Testcase, case_id)
+    if case is None or case.problem_id != problem_id:
+        raise HTTPException(404)
+
+    def preview(b: bytes) -> str:
+        text = b[:PREVIEW_BYTES].decode("utf-8", errors="replace")
+        return text + ("\n...(省略)" if len(b) > PREVIEW_BYTES else "")
+
+    return render(
+        request, db, "admin/testcase.html", case=case, problem=case.problem,
+        input_preview=preview(case.input_data), output_preview=preview(case.output_data),
+    )
+
+
+@router.post("/problems/{problem_id}/testcases/{case_id}/delete")
+def delete_testcase(problem_id: int, case_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    db.execute(delete(Testcase).where(Testcase.id == case_id, Testcase.problem_id == problem_id))
+    db.commit()
+    flash(request, "テストケースを削除しました。", "success")
+    return redirect(f"/admin/problems/{problem_id}")
+
+
+@router.post("/problems/{problem_id}/testcases/delete_all")
+def delete_all_testcases(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    db.execute(delete(Testcase).where(Testcase.problem_id == problem_id))
+    db.commit()
+    flash(request, "全てのテストケースを削除しました。", "success")
+    return redirect(f"/admin/problems/{problem_id}")
+
+
+# ---------- チーム ----------
+
+@router.get("/teams")
+def teams(request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    rows = db.scalars(select(Team).order_by(Team.id)).all()
+    return render(request, db, "admin/teams.html", teams=rows)
+
+
+@router.post("/teams/{team_id}/password")
+def reset_password(team_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    team = db.get(Team, team_id)
+    if team is None:
+        raise HTTPException(404)
+    if len(password) < 4:
+        flash(request, "パスワードは 4 文字以上にしてください。", "error")
+    else:
+        team.password_hash = hash_password(password)
+        db.commit()
+        flash(request, f"チーム「{team.name}」のパスワードを変更しました。", "success")
+    return redirect("/admin/teams")
+
+
+@router.post("/teams/{team_id}/delete")
+def delete_team(team_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    team = db.get(Team, team_id)
+    if team is not None:
+        db.delete(team)
+        db.commit()
+        flash(request, f"チーム「{team.name}」を削除しました。", "success")
+    return redirect("/admin/teams")
+
+
+# ---------- 提出 ----------
+
+@router.get("/submissions")
+def all_submissions(request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    subs = db.scalars(select(Submission).order_by(Submission.id.desc()).limit(500)).all()
+    return render(
+        request, db, "submissions.html", submissions=subs, title="全ての提出", show_team=True,
+        problems=list_problems(db),
+    )
+
+
+def _rejudge(db: Session, where) -> int:
+    ids = list(db.scalars(select(Submission.id).where(where)))
+    if ids:
+        db.execute(delete(SubmissionResult).where(SubmissionResult.submission_id.in_(ids)))
+        db.execute(
+            update(Submission)
+            .where(Submission.id.in_(ids))
+            .values(status=WJ, time_ms=None, judged_at=None, compile_message="")
+        )
+        db.commit()
+        worker.wake()
+    return len(ids)
+
+
+@router.post("/submissions/{submission_id}/rejudge")
+def rejudge_one(submission_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    _rejudge(db, Submission.id == submission_id)
+    flash(request, "リジャッジを開始しました。", "success")
+    return redirect(f"/submissions/{submission_id}")
+
+
+@router.post("/problems/{problem_id}/rejudge")
+def rejudge_problem(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    n = _rejudge(db, Submission.problem_id == problem_id)
+    flash(request, f"{n} 件の提出をリジャッジします。", "success")
+    return redirect(f"/admin/problems/{problem_id}")

@@ -1,0 +1,3 @@
+{% macro verdict(status) -%}
+<span class="verdict v-{{ status|lower }}" title="{{ {'AC':'正解','WA':'不正解','CE':'コンパイルエラー','RE':'実行時エラー','TLE':'実行時間超過','IE':'内部エラー','WJ':'ジャッジ待ち','JUDGING':'ジャッジ中'}.get(status, status) }}">{{ 'WJ' if status == 'JUDGING' else status }}</span>
+{%- endmacro %}

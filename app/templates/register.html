@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}チーム登録{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>チーム登録</h1>
+  {% if contest.registration_open %}
+  <form method="post" action="/register" class="form">
+    <label>チーム名（順位表に表示されます）<input name="name" value="{{ name }}" maxlength="32" required autofocus></label>
+    <label>パスワード（4 文字以上・チームで共有）<input type="password" name="password" minlength="4" required></label>
+    <button class="btn" type="submit">登録する</button>
+  </form>
+  <p class="muted small">登録済みの場合は <a href="/login">ログイン</a></p>
+  {% else %}
+  <p>現在チーム登録は締め切られています。</p>
+  {% endif %}
+</section>
+{% endblock %}

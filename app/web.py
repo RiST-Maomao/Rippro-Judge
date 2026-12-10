@@ -1,0 +1,49 @@
+"""テンプレート描画などルート共通の処理。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
+
+from .auth import current_team, is_admin
+from .contest import PHASE_LABELS, contest_phase, get_contest
+from .judge.languages import LANGUAGES
+from .models import PENDING_STATUSES
+from .statement import render_statement
+from .timeutil import fmt_elapsed, fmt_jst, to_input_value, utcnow
+
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+templates.env.filters["jst"] = fmt_jst
+templates.env.filters["elapsed"] = fmt_elapsed
+templates.env.filters["input_dt"] = to_input_value
+templates.env.filters["statement"] = render_statement
+templates.env.globals["PENDING_STATUSES"] = PENDING_STATUSES
+templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
+templates.env.globals["LANGUAGES"] = LANGUAGES
+
+
+def flash(request: Request, message: str, category: str = "info") -> None:
+    items = request.session.get("flash", [])
+    items.append([category, message])
+    request.session["flash"] = items
+
+
+def redirect(url: str) -> RedirectResponse:
+    return RedirectResponse(url, status_code=303)
+
+
+def render(request: Request, db: Session, template: str, status_code: int = 200, **ctx):
+    contest = get_contest(db)
+    base = {
+        "contest": contest,
+        "phase": contest_phase(contest),
+        "team": current_team(request, db),
+        "is_admin": is_admin(request),
+        "flashes": request.session.pop("flash", []),
+        "now": utcnow(),
+    }
+    base.update(ctx)
+    return templates.TemplateResponse(request, template, base, status_code=status_code)

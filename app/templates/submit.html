@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}提出{% endblock %}
+{% block content %}
+<h1>提出</h1>
+{% if not problems %}
+  <p class="muted">問題がまだありません。</p>
+{% else %}
+<section class="card">
+  {% include "_submit_form.html" %}
+</section>
+{% endif %}
+{% endblock %}

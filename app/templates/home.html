@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>{{ contest.name }}</h1>
+  <p class="phase phase-{{ phase }}">{{ PHASE_LABELS[phase] }}</p>
+  <dl class="times">
+    <dt>開始</dt><dd>{{ contest.start_at|jst("%Y-%m-%d %H:%M") or "未定" }}</dd>
+    <dt>終了</dt><dd>{{ contest.end_at|jst("%Y-%m-%d %H:%M") or "未定" }}</dd>
+  </dl>
+  {% if phase == "before" %}
+    <p class="countdown">開始まで <strong id="countdown" data-target="{{ contest.start_at.isoformat() }}Z">--:--:--</strong></p>
+  {% elif phase == "running" and contest.end_at %}
+    <p class="countdown">終了まで <strong id="countdown" data-target="{{ contest.end_at.isoformat() }}Z">--:--:--</strong></p>
+  {% endif %}
+  <div class="actions">
+    {% if phase in ("running", "ended") or is_admin %}<a class="btn" href="/problems">問題を見る</a>{% endif %}
+    <a class="btn btn-ghost" href="/standings">順位表</a>
+    {% if not team and contest.registration_open %}<a class="btn btn-ghost" href="/register">チーム登録</a>{% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>ルール</h2>
+  <ul>
+    <li>言語: {% for lang in LANGUAGES.values() %}{{ lang.label }}{% if not loop.last %}, {% endif %}{% endfor %}</li>
+    <li>各問題で最初に AC（正解）すると、その問題の点数が加算されます。</li>
+    <li>順位は「合計点が高い順」、同点なら「最後に AC した時刻が早い順」です。</li>
+    <li>判定: <strong>AC</strong> 正解 / <strong>WA</strong> 不正解 / <strong>CE</strong> コンパイルエラー / <strong>RE</strong> 実行時エラー / <strong>TLE</strong> 実行時間超過</li>
+  </ul>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const el = document.getElementById("countdown");
+  if (!el) return;
+  const target = new Date(el.dataset.target).getTime();
+  function tick() {
+    let s = Math.floor((target - Date.now()) / 1000);
+    if (s <= 0) { location.reload(); return; }
+    const h = Math.floor(s / 3600); s %= 3600;
+    const m = Math.floor(s / 60); s %= 60;
+    el.textContent = `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  tick(); setInterval(tick, 1000);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}チーム管理{% endblock %}
+{% block content %}
+<p><a href="/admin">← 管理に戻る</a></p>
+<h1>チーム（{{ teams|length }}）</h1>
+{% if teams %}
+<table class="table">
+  <thead><tr><th>#</th><th>チーム名</th><th>登録日時</th><th>パスワード再設定</th><th></th></tr></thead>
+  <tbody>
+  {% for t in teams %}
+    <tr>
+      <td>{{ t.id }}</td>
+      <td>{{ t.name }}</td>
+      <td>{{ t.created_at|jst }}</td>
+      <td>
+        <form method="post" action="/admin/teams/{{ t.id }}/password" class="inline-form">
+          <input type="text" name="password" minlength="4" placeholder="新しいパスワード" required>
+          <button class="btn btn-small btn-ghost">変更</button>
+        </form>
+      </td>
+      <td>
+        <form method="post" action="/admin/teams/{{ t.id }}/delete" class="inline" onsubmit="return confirm('チームとその提出を削除しますか？')">
+          <button class="link danger">削除</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">チームはまだありません。</p>
+{% endif %}
+{% endblock %}

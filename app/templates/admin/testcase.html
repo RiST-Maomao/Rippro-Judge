@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}テストケース {{ case.name }}{% endblock %}
+{% block content %}
+<p><a href="/admin/problems/{{ problem.id }}">← 問題 {{ problem.label }} に戻る</a></p>
+<h1>テストケース {{ case.name }}</h1>
+<div class="grid2">
+  <section><h2>入力（{{ case.input_data|length }} B）</h2><pre class="code-block">{{ input_preview }}</pre></section>
+  <section><h2>出力（{{ case.output_data|length }} B）</h2><pre class="code-block">{{ output_preview }}</pre></section>
+</div>
+{% endblock %}
