@@ -11,7 +11,7 @@
 {% else %}
 <table class="table">
   <thead><tr>
-    <th>#</th><th>提出時刻</th>{% if show_team %}<th>チーム</th>{% endif %}<th>問題</th><th>言語</th><th>結果</th><th class="num">実行時間</th><th></th>
+    <th>#</th><th>提出時刻</th>{% if show_team %}<th>チーム</th>{% endif %}<th>問題</th><th>言語</th><th>結果</th><th class="num">実行時間</th><th class="num">メモリ</th><th></th>
   </tr></thead>
   <tbody>
   {% for s in submissions %}
@@ -23,6 +23,7 @@
       <td>{{ LANGUAGES[s.language].label if s.language in LANGUAGES else s.language }}</td>
       <td>{{ verdict(s.status) }}</td>
       <td class="num">{% if s.time_ms is not none %}{{ s.time_ms }} ms{% endif %}</td>
+      <td class="num">{% if s.memory_kb %}{{ s.memory_kb }} KB{% endif %}</td>
       <td><a href="/submissions/{{ s.id }}">詳細</a></td>
     </tr>
   {% endfor %}

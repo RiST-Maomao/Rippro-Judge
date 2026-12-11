@@ -20,6 +20,14 @@ def _normalize_db_url(url: str) -> str:
     return url
 
 
+# Render 上で動いているか（Render が自動で RENDER=true を設定する）
+ON_RENDER = _env("RENDER").lower() == "true"
+
+if ON_RENDER and not _env("DATABASE_URL"):
+    # Render のコンテナ内の SQLite は再起動のたびに消えるので、黙って使わず起動を止める。
+    raise RuntimeError(
+        "DATABASE_URL が設定されていません。Render の Environment に PostgreSQL の接続 URL を設定してください。"
+    )
 DATABASE_URL = _normalize_db_url(_env("DATABASE_URL", "sqlite:///./data/judge.db"))
 
 SECRET_KEY = _env("SECRET_KEY")

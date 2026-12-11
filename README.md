@@ -2,16 +2,16 @@
 
 立命館大学 情報理工学部 プロジェクト団体 Rippro の新歓コンテスト・部内コンテスト用ジャッジシステム。
 
-- 参加者: チーム登録 / ログイン、問題の閲覧、C++ の提出、提出結果の確認、順位表
-- 作問者（管理者）: コンテスト時刻の設定、問題（点数・制限時間・問題文）の作成、テストケースのアップロード、リジャッジ、チーム管理
-- 判定: **AC / WA / CE / RE / TLE**（＋内部エラー IE）
+- 参加者: アカウント作成（メールアドレス＋パスワード）/ ログイン、チームの作成・招待コードでの参加、問題の閲覧、C++ の提出、提出結果の確認、順位表
+- 作問者（管理者）: コンテスト時刻・ペナルティの設定、問題（点数・制限時間・メモリ制限・問題文）の作成、テストケースのアップロード、リジャッジ、チーム・アカウント管理（パスワード再設定など）
+- 判定: **AC / WA / CE / RE / TLE / MLE**（＋内部エラー IE）
 
 ## 構成
 
 | 項目 | 内容 |
 |---|---|
 | Web | Python 3.11+ / FastAPI / Jinja2（サーバー側描画） |
-| DB | SQLAlchemy。ローカルは SQLite、本番は PostgreSQL（`DATABASE_URL`） |
+| DB | SQLAlchemy + Alembic（起動時に自動マイグレーション）。ローカルは SQLite、本番は PostgreSQL（`DATABASE_URL`） |
 | ジャッジ | Web と同じプロセス内のスレッドで 1 件ずつ処理（`app/judge/`） |
 | コンパイラ | `gcc:15.2.0` Docker イメージの `g++ -std=gnu++23 -O2` |
 | デプロイ | Render（Docker・無料プラン）。`render.yaml` あり |
@@ -20,12 +20,15 @@
 app/
   main.py            アプリ本体（起動時にテーブル作成・ジャッジ開始）
   config.py          環境変数による設定
-  models.py          DB モデル（Contest / Team / Problem / Testcase / Submission）
+  models.py          DB モデル（Contest / User / Team / Problem / Testcase / Submission）
+  migrate.py         起動時のマイグレーション
+  migrations/        Alembic のマイグレーション（スキーマを変えたら versions/ に追加）
   standings.py       順位表の計算
   testcase_upload.py テストケースファイルの対応付け
   judge/
     languages.py     提出言語の定義（言語追加はここ）
     sandbox.py       コンパイル・実行・リソース制限
+    launcher.c       制限を掛けて実行し、CPU 時間・メモリを正確に測る小さなランチャー
     checker.py       出力の比較
     worker.py        ジャッジのキュー処理
   routes/            画面（public / auth / admin）
@@ -37,7 +40,9 @@ tests/
 
 - **提出キューは DB**: 提出は `status=WJ` で保存され、ワーカーが古い順に処理します。サーバーが再起動しても未ジャッジの提出は失われません。
 - **テストケースも DB に保存**: Render 無料プランには永続ディスクが無いため。
-- **順位**: 合計点の降順 → 最後に AC した時刻の昇順（ペナルティなし）。開始前・終了後の提出は数えません。
+- **アカウントとチーム**: 参加者は個人アカウントを作り、ホーム画面でチームを作成するか、チームメンバーから聞いた招待コードで参加します。提出はチーム単位で、誰が提出したかも記録します。チームを抜けられるのはコンテスト開始前だけです。
+- **順位**: 合計点の降順 → タイムの昇順。タイム = 最後に AC した時刻 + ペナルティ（分）× AC した問題での誤答数。誤答は WA / RE / TLE / MLE で、CE はペナルティになりません。開始前・終了後の提出は順位表に反映されません。
+- **MLE**: メモリ制限 + 32MB を仮想メモリの上限にし、実際の最大使用量（常駐メモリ）が制限を超えるか、メモリ確保に失敗したら MLE にします。
 - **管理者は開始前でも問題閲覧・提出が可能**（テスト用チームで動作確認できる。開始前の提出は順位表に入りません）。
 
 ## テストケースの形式
@@ -88,7 +93,7 @@ docker run --rm -p 8000:10000 -e ADMIN_PASSWORD=admin rippro-judge
 
 | 名前 | 既定値 | 説明 |
 |---|---|---|
-| `DATABASE_URL` | `sqlite:///./data/judge.db` | `postgres://...` もそのまま使えます |
+| `DATABASE_URL` | `sqlite:///./data/judge.db` | `postgres://...` もそのまま使えます。Render 上で未設定だと起動しません（一時的な SQLite でデータが消えるのを防ぐため） |
 | `SECRET_KEY` | (開発用の固定値) | セッション署名用。本番は必須（render.yaml で自動生成） |
 | `ADMIN_PASSWORD` | 空（管理画面無効） | 管理者パスワード |
 | `SESSION_HTTPS_ONLY` | `0` | 本番(HTTPS)は `1` |
@@ -101,7 +106,7 @@ docker run --rm -p 8000:10000 -e ADMIN_PASSWORD=admin rippro-judge
 
 - **Render の無料 PostgreSQL は作成から 30 日で失効**します。コンテストの直前に作れば 1 回分は使えます（`render.yaml` のコメント参照）。
 - 継続して使うなら **Neon** などの外部の無料 PostgreSQL を推奨します。接続 URL を `DATABASE_URL` に入れるだけで動きます。
-- テーブルは起動時に自動作成されます（将来スキーマを変える場合は Alembic の導入を検討）。
+- テーブルは起動時に Alembic で自動作成・更新されます。スキーマを変えたら `app/migrations/versions/` に新しいマイグレーションを追加してください（既存の 0001, 0002 が参考になります）。
 
 ### 無料プランでの注意
 
@@ -124,5 +129,6 @@ Render のようなマネージド環境では isolate / nsjail など本格的�
 ## 今後の拡張候補
 
 - 言語の追加（`app/judge/languages.py` に定義を追加し、Dockerfile にコンパイラを入れる）
-- 順位表の凍結、ペナルティ、クラリフィケーション
+- 順位表の凍結、クラリフィケーション
+- チームの人数上限、パスワード再設定メール
 - 複数コンテストの管理

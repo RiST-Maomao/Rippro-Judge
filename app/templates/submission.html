@@ -9,10 +9,11 @@
 <table class="table kv">
   <tr><th>提出時刻</th><td>{{ sub.submitted_at|jst }}</td></tr>
   <tr><th>問題</th><td><a href="/problems/{{ sub.problem.id }}">{{ sub.problem.label }} - {{ sub.problem.title }}</a></td></tr>
-  <tr><th>チーム</th><td>{{ sub.team.name }}</td></tr>
+  <tr><th>チーム</th><td>{{ sub.team.name }}{% if sub.user %} <span class="muted">（提出者: {{ sub.user.name }}）</span>{% endif %}</td></tr>
   <tr><th>言語</th><td>{{ LANGUAGES[sub.language].label if sub.language in LANGUAGES else sub.language }}</td></tr>
   <tr><th>結果</th><td>{{ verdict(sub.status) }}{% if sub.status in PENDING_STATUSES %} <span class="muted">ジャッジ中です。自動で更新されます…</span>{% endif %}</td></tr>
   {% if sub.time_ms is not none %}<tr><th>実行時間</th><td>{{ sub.time_ms }} ms</td></tr>{% endif %}
+  {% if sub.memory_kb %}<tr><th>メモリ</th><td>{{ sub.memory_kb }} KB</td></tr>{% endif %}
 </table>
 
 {% if is_admin %}
@@ -29,10 +30,10 @@
 {% if sub.results %}
 <h2>テストケース</h2>
 <table class="table">
-  <thead><tr><th>ケース</th><th>結果</th><th class="num">実行時間</th></tr></thead>
+  <thead><tr><th>ケース</th><th>結果</th><th class="num">実行時間</th><th class="num">メモリ</th></tr></thead>
   <tbody>
   {% for r in sub.results %}
-    <tr><td>{{ r.testcase_name }}</td><td>{{ verdict(r.status) }}</td><td class="num">{{ r.time_ms }} ms</td></tr>
+    <tr><td>{{ r.testcase_name }}</td><td>{{ verdict(r.status) }}</td><td class="num">{{ r.time_ms }} ms</td><td class="num">{% if r.memory_kb %}{{ r.memory_kb }} KB{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

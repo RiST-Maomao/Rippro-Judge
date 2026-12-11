@@ -4,7 +4,7 @@
 <h1>管理</h1>
 <nav class="subnav">
   <a href="/admin">コンテスト・問題</a>
-  <a href="/admin/teams">チーム（{{ team_count }}）</a>
+  <a href="/admin/teams">チーム（{{ team_count }}）・アカウント（{{ user_count }}）</a>
   <a href="/admin/submissions">全ての提出（{{ submission_count }}）</a>
 </nav>
 
@@ -14,7 +14,8 @@
     <label class="span2">コンテスト名<input name="name" value="{{ contest.name }}" required></label>
     <label>開始時刻（JST）<input type="datetime-local" name="start_at" value="{{ contest.start_at|input_dt }}"></label>
     <label>終了時刻（JST・空欄なら終了なし）<input type="datetime-local" name="end_at" value="{{ contest.end_at|input_dt }}"></label>
-    <label class="check span2"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> チーム登録を受け付ける</label>
+    <label>ペナルティ（誤答 1 回あたりの分数）<input type="number" name="penalty_minutes" value="{{ contest.penalty_minutes }}" min="0" max="1000" required></label>
+    <label class="check"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> アカウント作成・チーム作成/参加を受け付ける</label>
     <div class="span2"><button class="btn" type="submit">保存</button>
       <span class="muted">現在: {{ PHASE_LABELS[phase] }}</span></div>
   </form>

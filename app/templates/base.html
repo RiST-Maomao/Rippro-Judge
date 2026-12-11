@@ -14,17 +14,17 @@
     <nav class="nav">
       <a href="/problems">問題</a>
       <a href="/submit">提出</a>
-      {% if team %}<a href="/submissions">自分の提出</a>{% endif %}
+      {% if team %}<a href="/submissions">チームの提出</a>{% endif %}
       <a href="/standings">順位表</a>
       {% if is_admin %}<a class="nav-admin" href="/admin">管理</a>{% endif %}
     </nav>
     <div class="account">
-      {% if team %}
-        <span class="team-name">{{ team.name }}</span>
+      {% if user %}
+        <span class="team-name">{{ user.name }}{% if team %} <small class="muted">（{{ team.name }}）</small>{% endif %}</span>
         <form method="post" action="/logout" class="inline"><button class="link">ログアウト</button></form>
       {% else %}
         <a href="/login">ログイン</a>
-        {% if contest.registration_open %}<a class="btn btn-small" href="/register">チーム登録</a>{% endif %}
+        {% if contest.registration_open %}<a class="btn btn-small" href="/register">アカウント作成</a>{% endif %}
       {% endif %}
     </div>
   </div>

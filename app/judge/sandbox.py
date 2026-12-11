@@ -6,7 +6,7 @@ Render のようなマネージド環境では isolate / nsjail などの本格�
   - アプリ本体は root で動かし、提出コードは専用ユーザー（SANDBOX_USER）で実行する。
     → 別ユーザーからは /proc/<pid>/environ が読めないので DATABASE_URL 等を盗まれない。
   - 環境変数は空にして渡す。
-  - rlimit で CPU 時間・メモリ・出力サイズ・プロセス数を制限する。
+  - rlimit で CPU 時間・メモリ・出力サイズ・プロセス数を制限する（launcher.c が設定・計測する）。
   - 壁時計時間の上限を超えたらプロセスグループごと SIGKILL する。
   - 実行後は SANDBOX_USER の全プロセスを kill する（バックグラウンドに残る子プロセス対策）。
 
@@ -20,6 +20,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,10 +29,8 @@ from .. import config
 
 try:
     import pwd
-    import resource
 except ImportError:  # Windows ではジャッジは動かない（WSL / Docker を使う）
     pwd = None  # type: ignore[assignment]
-    resource = None  # type: ignore[assignment]
 
 MB = 1024 * 1024
 SAFE_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/tmp"}
@@ -45,6 +44,7 @@ class ProcessResult:
     cpu_sec: float
     wall_sec: float
     wall_timeout: bool
+    max_rss_kb: int
 
 
 def _sandbox_ids() -> tuple[int, int] | None:
@@ -56,29 +56,30 @@ def _sandbox_ids() -> tuple[int, int] | None:
     return pw.pw_uid, pw.pw_gid
 
 
-def _preexec(cpu_sec: int | None, as_bytes: int | None, fsize_bytes: int, ids):
-    def fn():
-        os.setsid()
-        R = resource
-        R.setrlimit(R.RLIMIT_CORE, (0, 0))
-        R.setrlimit(R.RLIMIT_FSIZE, (fsize_bytes, fsize_bytes))
-        if cpu_sec is not None:
-            R.setrlimit(R.RLIMIT_CPU, (cpu_sec, cpu_sec + 1))
-        if as_bytes is not None:
-            R.setrlimit(R.RLIMIT_AS, (as_bytes, as_bytes))
-            # 深い再帰に備えてスタックをメモリ上限まで広げる（可能な範囲で）
-            try:
-                R.setrlimit(R.RLIMIT_STACK, (as_bytes, as_bytes))
-            except (ValueError, OSError):
-                pass
-        if ids is not None:
-            uid, gid = ids
-            os.setgroups([])
-            os.setgid(gid)
-            os.setuid(uid)
-            R.setrlimit(R.RLIMIT_NPROC, (64, 64))
+_launcher_lock = threading.Lock()
+_launcher_path: str | None = None
 
-    return fn
+
+def launcher_path() -> str:
+    """launcher.c を（プロセスごとに 1 回）コンパイルしてパスを返す。
+
+    提出コードのユーザーが書き換えられないよう、root だけが書ける一時ディレクトリに置く。
+    """
+    global _launcher_path
+    with _launcher_lock:
+        if _launcher_path is None:
+            out_dir = Path(tempfile.mkdtemp(prefix="judge-launcher-"))  # 0700
+            out = out_dir / "launcher"
+            cc = shutil.which("gcc") or config.CXX
+            src = Path(__file__).with_name("launcher.c")
+            subprocess.run(
+                [cc, "-x", "c", "-O2", "-o", str(out), str(src)],
+                check=True, capture_output=True, timeout=120,
+            )
+            os.chmod(out_dir, 0o711)
+            os.chmod(out, 0o755)
+            _launcher_path = str(out)
+        return _launcher_path
 
 
 def _kill_sandbox_processes(ids) -> None:
@@ -100,6 +101,7 @@ def _kill_sandbox_processes(ids) -> None:
 def run_limited(
     cmd: list[str] | tuple[str, ...],
     cwd: Path,
+    result_dir: Path,
     stdin,
     stdout,
     stderr,
@@ -107,25 +109,29 @@ def run_limited(
     wall_limit_sec: float,
     memory_mb: int | None,
 ) -> ProcessResult:
-    if resource is None:
+    """制限付きでコマンドを実行する。実際の制限設定と計測は launcher.c が行う。"""
+    if pwd is None:
         raise RuntimeError("ジャッジは Linux 上でのみ動作します（WSL か Docker を使ってください）")
     ids = _sandbox_ids()
-    preexec = _preexec(
-        cpu_sec=math.ceil(cpu_limit_sec) + 1 if cpu_limit_sec is not None else None,
-        as_bytes=memory_mb * MB if memory_mb is not None else None,
-        fsize_bytes=config.MAX_OUTPUT_MB * MB,
-        ids=ids,
-    )
+    result_path = result_dir / "rusage.txt"
+    result_path.unlink(missing_ok=True)
+    as_bytes = memory_mb * MB if memory_mb is not None else -1
+    args = [
+        launcher_path(),
+        str(math.ceil(cpu_limit_sec) + 1 if cpu_limit_sec is not None else -1),
+        str(as_bytes),
+        str(config.MAX_OUTPUT_MB * MB),
+        str(as_bytes),  # スタックもメモリ上限まで使えるようにする
+        str(ids[0] if ids else -1),
+        str(ids[1] if ids else -1),
+        "64",
+        str(result_path),
+        *cmd,
+    ]
     start = time.monotonic()
     proc = subprocess.Popen(
-        list(cmd),
-        cwd=str(cwd),
-        stdin=stdin,
-        stdout=stdout,
-        stderr=stderr,
-        env=SAFE_ENV,
-        preexec_fn=preexec,
-        close_fds=True,
+        args, cwd=str(cwd), stdin=stdin, stdout=stdout, stderr=stderr,
+        env=SAFE_ENV, start_new_session=True, close_fds=True,
     )
     wall_timeout = False
     while True:
@@ -144,12 +150,22 @@ def run_limited(
     wall = time.monotonic() - start
     proc.returncode = os.waitstatus_to_exitcode(status)  # Popen に二重 wait させない
     _kill_sandbox_processes(ids)
+
+    try:
+        code, sig, utime_us, stime_us, rss = (int(x) for x in result_path.read_text().split())
+    except (FileNotFoundError, ValueError):
+        # ランチャーごと kill された（時間超過）などで結果が無い
+        return ProcessResult(
+            exit_code=None, signal=signal.SIGKILL, cpu_sec=usage.ru_utime + usage.ru_stime,
+            wall_sec=wall, wall_timeout=wall_timeout, max_rss_kb=0,
+        )
     return ProcessResult(
-        exit_code=os.WEXITSTATUS(status) if os.WIFEXITED(status) else None,
-        signal=os.WTERMSIG(status) if os.WIFSIGNALED(status) else None,
-        cpu_sec=usage.ru_utime + usage.ru_stime,
+        exit_code=code if code >= 0 else None,
+        signal=sig or None,
+        cpu_sec=(utime_us + stime_us) / 1e6,
         wall_sec=wall,
         wall_timeout=wall_timeout,
+        max_rss_kb=rss,
     )
 
 
@@ -196,6 +212,7 @@ def compile_in(ws: Workspace, compile_cmd) -> tuple[bool, str]:
         res = run_limited(
             compile_cmd,
             cwd=ws.build,
+            result_dir=ws.io,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -212,34 +229,52 @@ def compile_in(ws: Workspace, compile_cmd) -> tuple[bool, str]:
     return res.exit_code == 0, message
 
 
+# 仮想メモリ上限はメモリ制限にこの分の余裕を足す（libstdc++ などの読み込み分）。
+# 実際の使用量は最大常駐メモリ(ru_maxrss)で判定する。
+MEMORY_SLACK_MB = 32
+# 確保失敗で異常終了したときに stderr に出るメッセージ
+_ALLOC_FAILURE_MARKERS = (b"bad_alloc", b"Cannot allocate memory", b"out of memory")
+
+
 @dataclass
 class ExecResult:
-    status: str  # "OK" / "TLE" / "RE"
+    status: str  # "OK" / "TLE" / "MLE" / "RE"
     time_ms: int
+    memory_kb: int
     output: bytes
 
 
 def execute(ws: Workspace, run_cmd, input_data: bytes, time_limit_ms: int, memory_mb: int) -> ExecResult:
     in_path = ws.io / "input.txt"
     out_path = ws.io / "output.txt"
+    err_path = ws.io / "stderr.txt"
     in_path.write_bytes(input_data)
     tl = time_limit_ms / 1000
-    with open(in_path, "rb") as fin, open(out_path, "wb") as fout:
+    with open(in_path, "rb") as fin, open(out_path, "wb") as fout, open(err_path, "wb") as ferr:
         res = run_limited(
             run_cmd,
             cwd=ws.build,
+            result_dir=ws.io,
             stdin=fin,
             stdout=fout,
-            stderr=subprocess.DEVNULL,
+            stderr=ferr,
             cpu_limit_sec=tl,
             wall_limit_sec=tl * config.WALL_TIME_FACTOR + 1,
-            memory_mb=memory_mb,
+            memory_mb=memory_mb + MEMORY_SLACK_MB,
         )
     time_ms = int(res.cpu_sec * 1000)
+    failed = res.signal is not None or res.exit_code != 0
+    with open(err_path, "rb") as f:
+        f.seek(max(0, err_path.stat().st_size - 4096))
+        stderr_tail = f.read()
     if res.wall_timeout or res.cpu_sec > tl or res.signal == signal.SIGXCPU:
         status = "TLE"
-    elif res.signal is not None or res.exit_code != 0:
+    elif res.max_rss_kb > memory_mb * 1024 or (
+        failed and any(m in stderr_tail for m in _ALLOC_FAILURE_MARKERS)
+    ):
+        status = "MLE"
+    elif failed:
         status = "RE"
     else:
         status = "OK"
-    return ExecResult(status=status, time_ms=time_ms, output=out_path.read_bytes())
+    return ExecResult(status=status, time_ms=time_ms, memory_kb=res.max_rss_kb, output=out_path.read_bytes())

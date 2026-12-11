@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select, update
 
 from ..db import SessionLocal
-from ..models import AC, CE, IE, JUDGING, RE, TLE, WA, WJ, Submission, SubmissionResult
+from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Submission, SubmissionResult
 from ..timeutil import utcnow
 from .checker import outputs_match
 from .languages import LANGUAGES, Language
@@ -33,12 +33,14 @@ class CaseResult:
     name: str
     status: str
     time_ms: int | None
+    memory_kb: int | None = None
 
 
 @dataclass
 class JudgeOutcome:
     status: str
     time_ms: int | None = None
+    memory_kb: int | None = None
     compile_message: str = ""
     cases: list[CaseResult] = field(default_factory=list)
 
@@ -64,15 +66,16 @@ def judge_source(
             if not ok:
                 return JudgeOutcome(status=CE, compile_message=message)
 
-        outcome = JudgeOutcome(status=AC, compile_message=message, time_ms=0)
+        outcome = JudgeOutcome(status=AC, compile_message=message, time_ms=0, memory_kb=0)
         for name, input_data, expected in testcases:
             res = execute(ws, lang.run_cmd, input_data, time_limit_ms, memory_limit_mb)
             if res.status == "OK":
                 status = AC if outputs_match(res.output, expected) else WA
             else:
-                status = TLE if res.status == "TLE" else RE
-            outcome.cases.append(CaseResult(name, status, res.time_ms))
+                status = {"TLE": TLE, "MLE": MLE}.get(res.status, RE)
+            outcome.cases.append(CaseResult(name, status, res.time_ms, res.memory_kb))
             outcome.time_ms = max(outcome.time_ms or 0, res.time_ms)
+            outcome.memory_kb = max(outcome.memory_kb or 0, res.memory_kb)
             if status != AC:
                 outcome.status = status
                 break
@@ -106,10 +109,13 @@ def judge_submission(submission_id: int) -> None:
         sub.results.clear()
         sub.status = outcome.status
         sub.time_ms = outcome.time_ms
+        sub.memory_kb = outcome.memory_kb
         sub.compile_message = outcome.compile_message
         sub.judged_at = utcnow()
         for c in outcome.cases:
-            sub.results.append(SubmissionResult(testcase_name=c.name, status=c.status, time_ms=c.time_ms))
+            sub.results.append(SubmissionResult(
+                testcase_name=c.name, status=c.status, time_ms=c.time_ms, memory_kb=c.memory_kb
+            ))
         db.commit()
     log.info("submission %s judged: %s", submission_id, outcome.status)
 

@@ -8,7 +8,7 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from . import config
-from .models import Team
+from .models import Team, User
 
 _N, _R, _P = 2**14, 8, 1
 
@@ -36,14 +36,20 @@ def verify_admin_password(password: str) -> bool:
     return hmac.compare_digest(password.encode(), config.ADMIN_PASSWORD.encode())
 
 
-def current_team(request: Request, db: Session) -> Team | None:
-    team_id = request.session.get("team_id")
-    if team_id is None:
+def current_user(request: Request, db: Session) -> User | None:
+    user_id = request.session.get("user_id")
+    if user_id is None:
         return None
-    team = db.get(Team, team_id)
-    if team is None:
-        request.session.pop("team_id", None)
-    return team
+    user = db.get(User, user_id)
+    if user is None:
+        request.session.pop("user_id", None)
+    return user
+
+
+def current_team(request: Request, db: Session) -> Team | None:
+    """ログイン中のユーザーが所属するチーム。"""
+    user = current_user(request, db)
+    return user.team if user is not None else None
 
 
 def is_admin(request: Request) -> bool:

@@ -1,0 +1,88 @@
+/*
+ * 提出コードを実行するための小さなランチャー。
+ *
+ * Python から直接 fork/exec すると、子プロセスの最大メモリ使用量(ru_maxrss)に
+ * Python 本体のメモリが混ざってしまう。そこで「小さなこのプログラム」から fork して
+ * 実行し、その子プロセスの使用量を正確に測る。
+ *
+ * 使い方:
+ *   launcher CPU秒 仮想メモリ上限 出力サイズ上限 スタック上限 UID GID プロセス数上限 結果ファイル コマンド...
+ *   （上限やUID/GIDに -1 を渡すと設定しない）
+ * 結果ファイルには「終了コード シグナル番号 user時間(us) sys時間(us) 最大常駐メモリ(KB)」を書く。
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <grp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/resource.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static void set_limit(int resource, long long soft, long long hard, int required) {
+    if (soft < 0) return;
+    struct rlimit r = {(rlim_t)soft, (rlim_t)hard};
+    if (setrlimit(resource, &r) != 0 && required) {
+        perror("setrlimit");
+        _exit(127);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc < 10) {
+        fprintf(stderr, "usage: launcher CPU AS FSIZE STACK UID GID NPROC RESULT CMD...\n");
+        return 2;
+    }
+    long long cpu = atoll(argv[1]), as = atoll(argv[2]), fsize = atoll(argv[3]);
+    long long stack = atoll(argv[4]), nproc = atoll(argv[7]);
+    int uid = atoi(argv[5]), gid = atoi(argv[6]);
+    const char *result_path = argv[8];
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        perror("fork");
+        return 2;
+    }
+    if (pid == 0) {
+        set_limit(RLIMIT_CORE, 0, 0, 1);
+        set_limit(RLIMIT_FSIZE, fsize, fsize, 1);
+        set_limit(RLIMIT_CPU, cpu, cpu + 1, 1);
+        set_limit(RLIMIT_AS, as, as, 1);
+        set_limit(RLIMIT_STACK, stack, stack, 0); /* 深い再帰用。失敗しても続行 */
+        if (gid >= 0 && (setgroups(0, NULL) != 0 || setgid((gid_t)gid) != 0)) {
+            perror("setgid");
+            _exit(127);
+        }
+        if (uid >= 0) {
+            if (setuid((uid_t)uid) != 0) {
+                perror("setuid");
+                _exit(127);
+            }
+            set_limit(RLIMIT_NPROC, nproc, nproc, 1);
+        }
+        execvp(argv[9], argv + 9);
+        perror("exec");
+        _exit(127);
+    }
+
+    int status;
+    struct rusage ru;
+    while (wait4(pid, &status, 0, &ru) < 0) {
+        if (errno != EINTR) {
+            perror("wait4");
+            return 2;
+        }
+    }
+    FILE *f = fopen(result_path, "w");
+    if (f == NULL) return 2;
+    fprintf(f, "%d %d %ld %ld %ld\n",
+            WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+            WIFSIGNALED(status) ? WTERMSIG(status) : 0,
+            (long)(ru.ru_utime.tv_sec * 1000000L + ru.ru_utime.tv_usec),
+            (long)(ru.ru_stime.tv_sec * 1000000L + ru.ru_stime.tv_usec),
+            ru.ru_maxrss);
+    fclose(f);
+    return 0;
+}

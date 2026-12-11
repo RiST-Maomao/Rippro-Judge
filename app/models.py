@@ -1,3 +1,4 @@
+"""DB モデル。スキーマを変えたら app/migrations/versions/ にマイグレーションを追加すること。"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -25,8 +26,11 @@ WA = "WA"
 CE = "CE"
 RE = "RE"
 TLE = "TLE"
+MLE = "MLE"
 IE = "IE"  # 内部エラー（テストケース未登録など）
 PENDING_STATUSES = (WJ, JUDGING)
+# ペナルティの対象外（コンパイルエラーと内部エラー）
+NO_PENALTY_STATUSES = (CE, IE)
 
 
 class Contest(Base):
@@ -39,6 +43,25 @@ class Contest(Base):
     start_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     end_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     registration_open: Mapped[bool] = mapped_column(Boolean, default=True)
+    # AC した問題について「誤答 1 回あたり何分」をタイムに加算するか
+    penalty_minutes: Mapped[int] = mapped_column(Integer, default=5)
+
+
+class User(Base):
+    """参加者個人のアカウント（メールアドレスでログインする）。"""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    name: Mapped[str] = mapped_column(String(64))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    team_id: Mapped[int | None] = mapped_column(
+        ForeignKey("team.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    team: Mapped[Team | None] = relationship(back_populates="members")
 
 
 class Team(Base):
@@ -46,9 +69,11 @@ class Team(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255))
+    # チーム参加用の招待コード（チームメンバーにだけ表示される）
+    join_code: Mapped[str] = mapped_column(String(16), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
+    members: Mapped[list[User]] = relationship(back_populates="team", order_by="User.id")
     submissions: Mapped[list[Submission]] = relationship(
         back_populates="team", cascade="all, delete-orphan", passive_deletes=True
     )
@@ -92,6 +117,10 @@ class Submission(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     team_id: Mapped[int] = mapped_column(ForeignKey("team.id", ondelete="CASCADE"), index=True)
+    # 提出したメンバー（アカウント削除後も提出は残す）
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     problem_id: Mapped[int] = mapped_column(ForeignKey("problem.id", ondelete="CASCADE"), index=True)
     language: Mapped[str] = mapped_column(String(32))
     source: Mapped[str] = mapped_column(Text)
@@ -99,9 +128,11 @@ class Submission(Base):
     submitted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     judged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    memory_kb: Mapped[int | None] = mapped_column(Integer, nullable=True)
     compile_message: Mapped[str] = mapped_column(Text, default="")
 
     team: Mapped[Team] = relationship(back_populates="submissions")
+    user: Mapped[User | None] = relationship()
     problem: Mapped[Problem] = relationship(back_populates="submissions")
     results: Mapped[list[SubmissionResult]] = relationship(
         back_populates="submission",
@@ -123,5 +154,6 @@ class SubmissionResult(Base):
     testcase_name: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(16))
     time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    memory_kb: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     submission: Mapped[Submission] = relationship(back_populates="results")

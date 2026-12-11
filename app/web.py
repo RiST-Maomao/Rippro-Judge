@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
-from .auth import current_team, is_admin
+from .auth import current_user, is_admin
 from .contest import PHASE_LABELS, contest_phase, get_contest
 from .judge.languages import LANGUAGES
 from .models import PENDING_STATUSES
@@ -37,10 +37,12 @@ def redirect(url: str) -> RedirectResponse:
 
 def render(request: Request, db: Session, template: str, status_code: int = 200, **ctx):
     contest = get_contest(db)
+    user = current_user(request, db)
     base = {
         "contest": contest,
         "phase": contest_phase(contest),
-        "team": current_team(request, db),
+        "user": user,
+        "team": user.team if user is not None else None,
         "is_admin": is_admin(request),
         "flashes": request.session.pop("flash", []),
         "now": utcnow(),

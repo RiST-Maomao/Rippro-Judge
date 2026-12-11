@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config
-from ..auth import current_team, is_admin
+from ..auth import current_team, current_user, is_admin
 from ..contest import can_submit, can_view_problems, get_contest, list_problems
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
@@ -18,9 +18,21 @@ from ..web import flash, redirect, render
 router = APIRouter()
 
 
-@router.get("/")
+@router.api_route("/", methods=["GET", "HEAD"])
 def home(request: Request, db: Session = Depends(get_db)):
     return render(request, db, "home.html")
+
+
+def _require_team(request: Request, db: Session):
+    """提出にはログインとチーム所属が必要。(user, team, リダイレクト) を返す。"""
+    user = current_user(request, db)
+    if user is None:
+        flash(request, "提出するにはログインしてください。", "warn")
+        return None, None, redirect("/login")
+    if user.team is None:
+        flash(request, "提出するにはチームを作成するか、チームに参加してください。", "warn")
+        return user, None, redirect("/")
+    return user, user.team, None
 
 
 def _solved_ids(db: Session, team) -> set[int]:
@@ -56,9 +68,9 @@ def problem_detail(problem_id: int, request: Request, db: Session = Depends(get_
 
 @router.get("/submit")
 def submit_form(request: Request, problem_id: int | None = None, db: Session = Depends(get_db)):
-    if current_team(request, db) is None:
-        flash(request, "提出するにはチームでログインしてください。", "warn")
-        return redirect("/login")
+    _, _, r = _require_team(request, db)
+    if r:
+        return r
     contest = get_contest(db)
     if not can_view_problems(contest, is_admin(request)):
         flash(request, "コンテスト開始前です。", "warn")
@@ -77,10 +89,9 @@ async def submit(
     source_file: UploadFile | None = File(None),
     db: Session = Depends(get_db),
 ):
-    team = current_team(request, db)
-    if team is None:
-        flash(request, "提出するにはチームでログインしてください。", "warn")
-        return redirect("/login")
+    user, team, r = _require_team(request, db)
+    if r:
+        return r
     contest = get_contest(db)
     if not can_submit(contest, is_admin(request)):
         flash(request, "現在は提出できません（コンテスト時間外です）。", "error")
@@ -107,7 +118,7 @@ async def submit(
             problems=list_problems(db), selected=problem_id, source=source,
         )
 
-    sub = Submission(team_id=team.id, problem_id=problem.id, language=language, source=source)
+    sub = Submission(team_id=team.id, user_id=user.id, problem_id=problem.id, language=language, source=source)
     db.add(sub)
     db.commit()
     worker.wake()
@@ -116,16 +127,16 @@ async def submit(
 
 @router.get("/submissions")
 def my_submissions(request: Request, db: Session = Depends(get_db)):
-    team = current_team(request, db)
-    if team is None:
-        return redirect("/login")
+    _, team, r = _require_team(request, db)
+    if r:
+        return r
     subs = db.scalars(
         select(Submission)
         .where(Submission.team_id == team.id)
         .order_by(Submission.id.desc())
         .limit(300)
     ).all()
-    return render(request, db, "submissions.html", submissions=subs, title="自分の提出")
+    return render(request, db, "submissions.html", submissions=subs, title="チームの提出")
 
 
 @router.get("/submissions/{submission_id}")

@@ -22,6 +22,8 @@
   {% if team %}
     {% set selected = problem.id %}{% set source = "" %}
     {% include "_submit_form.html" %}
+  {% elif user %}
+    <p>提出するには <a href="/">ホーム</a> でチームを作成するか、チームに参加してください。</p>
   {% else %}
     <p>提出するには <a href="/login">ログイン</a> してください。</p>
   {% endif %}

@@ -10,7 +10,7 @@ from ..auth import hash_password, is_admin, verify_admin_password
 from ..contest import get_contest, list_problems
 from ..db import get_db
 from ..judge.worker import natural_key, worker
-from ..models import WJ, Problem, Submission, SubmissionResult, Team, Testcase
+from ..models import WJ, Problem, Submission, SubmissionResult, Team, Testcase, User
 from ..testcase_upload import collect
 from ..timeutil import parse_jst_input
 from ..web import flash, redirect, render
@@ -63,6 +63,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         problems=list_problems(db),
         case_counts=case_counts,
         team_count=db.scalar(select(func.count()).select_from(Team)),
+        user_count=db.scalar(select(func.count()).select_from(User)),
         submission_count=db.scalar(select(func.count()).select_from(Submission)),
     )
 
@@ -74,6 +75,7 @@ def update_contest(
     start_at: str = Form(""),
     end_at: str = Form(""),
     registration_open: str | None = Form(None),
+    penalty_minutes: int = Form(5),
     db: Session = Depends(get_db),
 ):
     if r := _guard(request):
@@ -92,6 +94,7 @@ def update_contest(
     contest.start_at = start
     contest.end_at = end
     contest.registration_open = registration_open is not None
+    contest.penalty_minutes = max(0, min(penalty_minutes, 1000))
     db.commit()
     flash(request, "コンテスト設定を保存しました。", "success")
     return redirect("/admin")
@@ -272,30 +275,15 @@ def delete_all_testcases(problem_id: int, request: Request, db: Session = Depend
     return redirect(f"/admin/problems/{problem_id}")
 
 
-# ---------- チーム ----------
+# ---------- チーム・アカウント ----------
 
 @router.get("/teams")
 def teams(request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
     rows = db.scalars(select(Team).order_by(Team.id)).all()
-    return render(request, db, "admin/teams.html", teams=rows)
-
-
-@router.post("/teams/{team_id}/password")
-def reset_password(team_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db)):
-    if r := _guard(request):
-        return r
-    team = db.get(Team, team_id)
-    if team is None:
-        raise HTTPException(404)
-    if len(password) < 4:
-        flash(request, "パスワードは 4 文字以上にしてください。", "error")
-    else:
-        team.password_hash = hash_password(password)
-        db.commit()
-        flash(request, f"チーム「{team.name}」のパスワードを変更しました。", "success")
-    return redirect("/admin/teams")
+    users = db.scalars(select(User).order_by(User.id)).all()
+    return render(request, db, "admin/teams.html", teams=rows, users=users)
 
 
 @router.post("/teams/{team_id}/delete")
@@ -304,9 +292,50 @@ def delete_team(team_id: int, request: Request, db: Session = Depends(get_db)):
         return r
     team = db.get(Team, team_id)
     if team is not None:
-        db.delete(team)
+        db.delete(team)  # メンバーは「チーム未所属」になる。提出は削除される
         db.commit()
         flash(request, f"チーム「{team.name}」を削除しました。", "success")
+    return redirect("/admin/teams")
+
+
+@router.post("/users/{user_id}/password")
+def reset_password(user_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(404)
+    if len(password) < 6:
+        flash(request, "パスワードは 6 文字以上にしてください。", "error")
+    else:
+        user.password_hash = hash_password(password)
+        db.commit()
+        flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。", "success")
+    return redirect("/admin/teams")
+
+
+@router.post("/users/{user_id}/remove_from_team")
+def remove_from_team(user_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    user = db.get(User, user_id)
+    if user is not None and user.team is not None:
+        name = user.team.name
+        user.team = None
+        db.commit()
+        flash(request, f"{user.name} をチーム「{name}」から外しました。", "success")
+    return redirect("/admin/teams")
+
+
+@router.post("/users/{user_id}/delete")
+def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    user = db.get(User, user_id)
+    if user is not None:
+        db.delete(user)  # 提出はチームのものとして残る
+        db.commit()
+        flash(request, f"アカウント {user.email} を削除しました。", "success")
     return redirect("/admin/teams")
 
 

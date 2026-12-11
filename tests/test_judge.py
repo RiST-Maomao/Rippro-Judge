@@ -53,10 +53,23 @@ def test_tle():
     assert out.status == "TLE"
 
 
-def test_memory_limit_is_re():
+def test_huge_allocation_is_mle():
     src = "#include <vector>\n#include <cstdio>\nint main(){ std::vector<char> v(1ull<<30, 1); printf(\"%d\", v[123]); }"
-    out = run(src)
-    assert out.status == "RE"
+    assert run(src).status == "MLE"
+
+
+def test_memory_over_limit_is_mle():
+    # 制限 64MB に対して 70MB を実際に使う（仮想メモリの余裕の範囲内でも MLE になる）
+    src = "#include <vector>\n#include <cstdio>\nint main(){ std::vector<char> v(70<<20, 1); long s=0; for(char c: v) s+=c; printf(\"%ld\", s>0?3L:0L); }"
+    out = judge_source(CPP, src, 2000, 64, [("1", b"", b"3\n")])
+    assert out.status == "MLE"
+    assert out.memory_kb > 64 * 1024
+
+
+def test_memory_is_measured_without_parent_overhead():
+    out = run(AC_SRC)
+    assert out.status == "AC"
+    assert 0 < out.memory_kb < 20 * 1024  # 親(Python)のメモリが混ざらない
 
 
 def test_no_env_leak():

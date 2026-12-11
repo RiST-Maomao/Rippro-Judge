@@ -10,8 +10,9 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import config
 from .contest import get_contest
-from .db import Base, SessionLocal, engine
+from .db import SessionLocal, engine
 from .judge.worker import worker
+from .migrate import run_migrations
 from .routes import admin, auth, public
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -19,7 +20,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Base.metadata.create_all(engine)
+    run_migrations(engine)
     with SessionLocal() as db:
         get_contest(db)
     if config.JUDGE_ENABLED:

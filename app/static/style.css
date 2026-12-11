@@ -68,6 +68,9 @@ textarea.code, .code-block, .code { font-family: ui-monospace, "Cascadia Code", 
 .card-head h2 { margin: 0; }
 .narrow { max-width: 440px; margin: 32px auto; }
 .subnav { display: flex; gap: 18px; margin-bottom: 8px; }
+.card-inner { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.card-inner h3 { margin: 0; font-size: 1rem; }
+.join-code { font-size: 1.1rem; letter-spacing: .12em; font-weight: 700; }
 
 /* flash */
 .flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 10px; border: 1px solid; }
