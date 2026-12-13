@@ -9,6 +9,8 @@ from .. import config
 from ..auth import hash_password, is_admin, verify_admin_password
 from ..contest import get_contest, list_problems
 from ..db import get_db
+from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, compile_checker
+from ..judge.scheduler import cpu_lock
 from ..judge.worker import natural_key, worker
 from ..assets import detect_image_type, sanitize_asset_name
 from ..models import WJ, Problem, ProblemAsset, Submission, SubmissionResult, Team, Testcase, User
@@ -103,7 +105,10 @@ def update_contest(
 
 # ---------- 問題 ----------
 
-def _problem_form_values(label, title, statement, points, time_limit_ms, memory_limit_mb):
+def _problem_form_values(
+    label, title, statement, points, time_limit_ms, memory_limit_mb,
+    judge_mode=EXACT, float_tolerance=1e-6, checker_source="",
+):
     label, title = label.strip(), title.strip()
     if not label or not title:
         raise ValueError("問題記号と問題名は必須です。")
@@ -113,17 +118,47 @@ def _problem_form_values(label, title, statement, points, time_limit_ms, memory_
         raise ValueError("実行時間制限は 100〜20000 ms にしてください。")
     if not 16 <= memory_limit_mb <= 1024:
         raise ValueError("メモリ制限は 16〜1024 MB にしてください。")
+    if judge_mode not in JUDGE_MODES:
+        raise ValueError("判定方法が不正です。")
+    if not 0 <= float_tolerance <= 1:
+        raise ValueError("許容誤差は 0〜1 にしてください。")
+    checker_source = checker_source.replace("\r\n", "\n")
+    if judge_mode == SPECIAL and not checker_source.strip():
+        raise ValueError("特別ジャッジにする場合は判定プログラムを入力してください。")
     return dict(
         label=label, title=title, statement=statement.replace("\r\n", "\n"), points=points,
         time_limit_ms=time_limit_ms, memory_limit_mb=memory_limit_mb,
+        judge_mode=judge_mode, float_tolerance=float_tolerance, checker_source=checker_source,
     )
+
+
+def _check_checker_compiles(request: Request, problem: Problem) -> None:
+    """特別ジャッジの判定プログラムがコンパイルできるか確かめ、結果を表示する。"""
+    if problem.judge_mode != SPECIAL:
+        return
+    with cpu_lock.low(timeout=120) as acquired:
+        if not acquired:
+            flash(request, "ジャッジが混雑しているため判定プログラムのコンパイル確認を省略しました。", "info")
+            return
+        try:
+            compile_checker(problem.checker_source)
+        except CheckerError as e:
+            flash(request, str(e), "error")
+            return
+        except RuntimeError as e:  # Windows などジャッジが動かない環境
+            flash(request, f"判定プログラムを確認できませんでした: {e}", "info")
+            return
+    flash(request, "判定プログラムのコンパイルに成功しました。", "success")
 
 
 @router.get("/problems/new")
 def new_problem_form(request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
-    blank = Problem(label="", title="", statement="", points=100, time_limit_ms=2000, memory_limit_mb=256)
+    blank = Problem(
+        label="", title="", statement="", points=100, time_limit_ms=2000, memory_limit_mb=256,
+        judge_mode=EXACT, float_tolerance=1e-6, checker_source="",
+    )
     return render(request, db, "admin/problem_form.html", problem=blank, is_new=True)
 
 
@@ -136,12 +171,18 @@ def create_problem(
     points: int = Form(100),
     time_limit_ms: int = Form(2000),
     memory_limit_mb: int = Form(256),
+    judge_mode: str = Form(EXACT),
+    float_tolerance: float = Form(1e-6),
+    checker_source: str = Form(""),
     db: Session = Depends(get_db),
 ):
     if r := _guard(request):
         return r
     try:
-        values = _problem_form_values(label, title, statement, points, time_limit_ms, memory_limit_mb)
+        values = _problem_form_values(
+            label, title, statement, points, time_limit_ms, memory_limit_mb,
+            judge_mode, float_tolerance, checker_source,
+        )
     except ValueError as e:
         flash(request, str(e), "error")
         return redirect("/admin/problems/new")
@@ -149,6 +190,7 @@ def create_problem(
     db.add(problem)
     db.commit()
     flash(request, f"問題 {problem.label} を作成しました。続けてテストケースを登録してください。", "success")
+    _check_checker_compiles(request, problem)
     return redirect(f"/admin/problems/{problem.id}")
 
 
@@ -178,20 +220,32 @@ def update_problem(
     points: int = Form(100),
     time_limit_ms: int = Form(2000),
     memory_limit_mb: int = Form(256),
+    judge_mode: str = Form(EXACT),
+    float_tolerance: float = Form(1e-6),
+    checker_source: str = Form(""),
     db: Session = Depends(get_db),
 ):
     if r := _guard(request):
         return r
     problem = _get_problem(db, problem_id)
     try:
-        values = _problem_form_values(label, title, statement, points, time_limit_ms, memory_limit_mb)
+        values = _problem_form_values(
+            label, title, statement, points, time_limit_ms, memory_limit_mb,
+            judge_mode, float_tolerance, checker_source,
+        )
     except ValueError as e:
         flash(request, str(e), "error")
         return redirect(f"/admin/problems/{problem_id}")
+    mode_changed = (problem.judge_mode, problem.float_tolerance, problem.checker_source) != (
+        values["judge_mode"], values["float_tolerance"], values["checker_source"]
+    )
     for k, v in values.items():
         setattr(problem, k, v)
     db.commit()
     flash(request, "問題を保存しました。", "success")
+    _check_checker_compiles(request, problem)
+    if mode_changed and problem.submissions:
+        flash(request, "判定方法を変更しました。既存の提出に反映するには「この問題の全提出をリジャッジ」を押してください。", "info")
     return redirect(f"/admin/problems/{problem_id}")
 
 

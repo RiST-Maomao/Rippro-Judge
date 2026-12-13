@@ -16,15 +16,22 @@
     ta.remove();
   }
 
+  // data-copy-target="要素の id" はその中身を、data-copy-url="URL" は取得した全文をコピーする
   document.addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-copy-target]");
+    const btn = e.target.closest("[data-copy-target],[data-copy-url]");
     if (!btn) return;
-    const target = document.getElementById(btn.dataset.copyTarget);
-    if (!target) return;
     const original = btn.dataset.originalLabel || btn.textContent;
     btn.dataset.originalLabel = original;
     try {
-      await copyText(target.textContent);
+      let text;
+      if (btn.dataset.copyUrl) {
+        const res = await fetch(btn.dataset.copyUrl);
+        if (!res.ok) throw new Error(res.status);
+        text = await res.text();
+      } else {
+        text = document.getElementById(btn.dataset.copyTarget).textContent;
+      }
+      await copyText(text);
       btn.textContent = "コピーしました";
     } catch (err) {
       btn.textContent = "コピーできませんでした";

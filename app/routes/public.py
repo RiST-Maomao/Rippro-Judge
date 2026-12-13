@@ -12,7 +12,7 @@ from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.worker import worker
 from ..judge.worker import natural_key
-from ..models import AC, Problem, ProblemAsset, Submission
+from ..models import AC, Problem, ProblemAsset, Submission, Testcase
 from ..standings import compute_standings
 from ..web import flash, redirect, render
 
@@ -66,6 +66,18 @@ def problem_detail(problem_id: int, request: Request, db: Session = Depends(get_
         raise HTTPException(404)
     samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
     return render(request, db, "problem.html", problem=problem, samples=samples)
+
+
+@router.get("/problems/{problem_id}/samples/{case_id}/{kind}.txt")
+def sample_file(problem_id: int, case_id: int, kind: str, request: Request, db: Session = Depends(get_db)):
+    """サンプルの入力・出力のダウンロード（サンプル以外のケースは返さない）。"""
+    if not can_view_problems(get_contest(db), is_admin(request)):
+        raise HTTPException(404)
+    case = db.get(Testcase, case_id)
+    if case is None or case.problem_id != problem_id or not case.is_sample or kind not in ("input", "output"):
+        raise HTTPException(404)
+    data = case.input_data if kind == "input" else case.output_data
+    return Response(data, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "private, no-cache"})
 
 
 @router.get("/problems/{problem_id}/assets/{name}")

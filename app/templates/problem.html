@@ -16,22 +16,32 @@
   点数: <strong>{{ problem.points }}</strong> ·
   実行時間制限: {{ "%.1f"|format(problem.time_limit_ms / 1000) }} 秒 ·
   メモリ制限: {{ problem.memory_limit_mb }} MB
+  {% if problem.judge_mode == "float" %}· <span class="judge-note">絶対誤差または相対誤差が {{ '%g'|format(problem.float_tolerance) }} 以下なら正解</span>
+  {% elif problem.judge_mode == "special" %}· <span class="judge-note">答えが複数ある場合はどれを出力しても正解</span>{% endif %}
 </p>
 <article id="statement" class="card statement">
   {{ problem.statement|statement("/problems/%d/assets/"|format(problem.id)) }}
 
   {% for c in samples %}
+  {% set n = loop.index %}
   <div class="sample-pair">
+    {% for kind, title, data in [("input", "入力例", c.input_data), ("output", "出力例", c.output_data)] %}
+    {% set pv = sample_preview(data) %}
+    {% set url = "/problems/%d/samples/%d/%s.txt"|format(problem.id, c.id, kind) %}
     <div class="sample">
-      <div class="sample-head"><h3>入力例 {{ loop.index }}</h3>
-        <button type="button" class="btn btn-small btn-ghost" data-copy-target="sample-in-{{ loop.index }}">コピー</button></div>
-      <pre id="sample-in-{{ loop.index }}">{{ c.input_data.decode("utf-8", "replace") }}</pre>
+      <div class="sample-head"><h3>{{ title }} {{ n }}</h3>
+        <span class="sample-actions">
+          {% if pv.truncated %}
+            <button type="button" class="btn btn-small btn-ghost" data-copy-url="{{ url }}">全部コピー</button>
+            <a class="btn btn-small btn-ghost" href="{{ url }}" download="{{ kind }}{{ n }}.txt">ダウンロード</a>
+          {% else %}
+            <button type="button" class="btn btn-small btn-ghost" data-copy-target="sample-{{ kind }}-{{ n }}">コピー</button>
+          {% endif %}
+        </span></div>
+      <pre id="sample-{{ kind }}-{{ n }}">{{ pv.text }}</pre>
+      {% if pv.truncated %}<p class="muted small">大きいため先頭だけ表示しています（全 {{ pv.lines }} 行・{{ pv.size }}）。</p>{% endif %}
     </div>
-    <div class="sample">
-      <div class="sample-head"><h3>出力例 {{ loop.index }}</h3>
-        <button type="button" class="btn btn-small btn-ghost" data-copy-target="sample-out-{{ loop.index }}">コピー</button></div>
-      <pre id="sample-out-{{ loop.index }}">{{ c.output_data.decode("utf-8", "replace") }}</pre>
-    </div>
+    {% endfor %}
   </div>
   {% endfor %}
 </article>

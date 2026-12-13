@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .auth import current_user, is_admin
 from .contest import PHASE_LABELS, contest_phase, get_contest
+from .judge.checker import JUDGE_MODES
 from .judge.languages import LANGUAGES
 from .models import PENDING_STATUSES
 from .statement import render_statement
@@ -23,6 +24,7 @@ templates.env.filters["statement"] = render_statement
 templates.env.globals["PENDING_STATUSES"] = PENDING_STATUSES
 templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
 templates.env.globals["LANGUAGES"] = LANGUAGES
+templates.env.globals["JUDGE_MODES"] = JUDGE_MODES
 
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -38,6 +40,26 @@ def static_url(name: str) -> str:
 
 
 templates.env.globals["static_url"] = static_url
+
+SAMPLE_PREVIEW_LINES = 20
+SAMPLE_PREVIEW_BYTES = 1000
+
+
+def sample_preview(data: bytes) -> dict:
+    """大きいサンプルは先頭だけ表示する（2×10^5 個の入力などで問題ページが重くならないように）。"""
+    text = data.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    truncated = len(lines) > SAMPLE_PREVIEW_LINES or len(data) > SAMPLE_PREVIEW_BYTES
+    if truncated:
+        head = "\n".join(lines[:SAMPLE_PREVIEW_LINES])
+        if len(head) > SAMPLE_PREVIEW_BYTES:
+            head = head[:SAMPLE_PREVIEW_BYTES]
+        text = head + "\n…"
+    size = f"{len(data) / 1024:.1f} KB" if len(data) >= 1024 else f"{len(data)} B"
+    return {"text": text, "truncated": truncated, "lines": len(lines), "size": size}
+
+
+templates.env.globals["sample_preview"] = sample_preview
 
 
 def flash(request: Request, message: str, category: str = "info") -> None:

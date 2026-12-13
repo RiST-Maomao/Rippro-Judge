@@ -197,7 +197,7 @@ def test_samples_and_images(admin):
     page = admin.get(f"/problems/{pid}").text
     assert f'src="/problems/{pid}/assets/fig.png"' in page
     assert "入力例 1" in page and "入力例 2" in page and "入力例 3" not in page  # big はサンプルではない
-    assert 'data-copy-target="sample-in-1"' in page
+    assert 'data-copy-target="sample-input-1"' in page
     assert "15\n" not in page  # 隠しケースの出力は見えない
     assert "編集画面に戻る" in page  # 管理者には編集画面に戻るボタン
     img = admin.get(f"/problems/{pid}/assets/fig.png")
@@ -223,3 +223,39 @@ def test_api_requires_login():
     with TestClient(app) as c:
         assert c.post("/api/test", json={"problem_id": 1, "source": "x"}).status_code == 401
         assert c.post("/api/syntax-check", json={"source": "x"}).status_code == 401
+
+
+def test_judge_mode_and_large_samples(admin):
+    admin.post("/admin/contest", data={
+        "name": "c", "start_at": to_input_value(utcnow() - timedelta(minutes=1)), "end_at": "",
+        "registration_open": "on", "penalty_minutes": "5",
+    })
+    base = {"label": "F", "title": "割り算", "statement": "", "points": "100",
+            "time_limit_ms": "2000", "memory_limit_mb": "256"}
+    admin.post("/admin/problems/new", data={**base, "judge_mode": "float", "float_tolerance": "1e-9"})
+    with SessionLocal() as db:
+        p = db.scalars(select(Problem).where(Problem.label == "F")).one()
+        assert (p.judge_mode, p.float_tolerance) == ("float", 1e-9)
+    page = admin.get(f"/problems/{p.id}").text
+    assert "相対誤差が 1e-09 以下なら正解" in page
+
+    # 特別ジャッジは判定プログラムが必須
+    r = admin.post(f"/admin/problems/{p.id}", data={**base, "judge_mode": "special", "checker_source": ""})
+    assert "判定プログラムを入力してください" in r.text
+
+    # 大きいサンプルは先頭だけ表示し、全文はダウンロードできる
+    big_in = "200000\n" + "\n".join(str(i) for i in range(200000)) + "\n"
+    admin.post(f"/admin/problems/{p.id}/testcases", files=[
+        ("files", ("sample_big.in", big_in.encode())), ("files", ("sample_big.out", b"42\n")),
+        ("files", ("secret.in", b"1\n")), ("files", ("secret.out", b"2\n")),
+    ])
+    page = admin.get(f"/problems/{p.id}").text
+    assert "全 200001 行" in page and "全部コピー" in page and "199999" not in page
+    with SessionLocal() as db:
+        cases = {c.name: c.id for c in db.scalars(select(Testcase).where(Testcase.problem_id == p.id))}
+    r = admin.get(f"/problems/{p.id}/samples/{cases['sample_big']}/input.txt")
+    assert r.status_code == 200 and r.text == big_in
+    # サンプルでないケースはダウンロードできない
+    assert admin.get(f"/problems/{p.id}/samples/{cases['secret']}/input.txt").status_code == 404
+    # 管理画面でも大きいサンプルは編集欄を出さない
+    assert "ここでは編集できません" in admin.get(f"/admin/problems/{p.id}").text

@@ -51,6 +51,8 @@ CXX_FLAGS = _env("CXX_FLAGS", "-std=gnu++23 -O2 -DONLINE_JUDGE").split()
 CPP_LABEL = _env("CPP_LABEL", "C++ (GCC)")
 # bits/stdc++.h のプリコンパイル済みヘッダを置いたディレクトリ（-I で渡す）。
 PCH_INCLUDE_DIR = _env("PCH_INCLUDE_DIR")
+# 特別ジャッジで #include "testlib.h" できるようにするディレクトリ（Docker では /opt/testlib）
+TESTLIB_DIR = _env("TESTLIB_DIR")
 
 # --- サンドボックス設定 ---
 # 提出コードを実行する Linux ユーザー名。アプリを root で動かしている場合のみ有効。

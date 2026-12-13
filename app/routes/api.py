@@ -12,6 +12,7 @@ from .. import config
 from ..auth import current_user, is_admin
 from ..contest import can_view_problems, get_contest
 from ..db import SessionLocal
+from ..judge.checker import JudgeSpec
 from ..judge.codetest import run_tests, syntax_check
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
@@ -97,6 +98,7 @@ def api_code_test(body: CodeTestRequest, request: Request):
         if problem is None:
             return _error("問題が見つかりません。", 404)
         tl, ml = problem.time_limit_ms, problem.memory_limit_mb
+        spec = JudgeSpec.of(problem)
         if body.stdin is not None:
             stdin = body.stdin.replace("\r\n", "\n").encode()
             if len(stdin) > MAX_STDIN_BYTES:
@@ -116,7 +118,7 @@ def api_code_test(body: CodeTestRequest, request: Request):
         with cpu_lock.low(timeout=TEST_WAIT_SEC) as acquired:
             if not acquired:
                 return {"status": "busy", "message": "ジャッジが混雑しています。少し待ってから試してください。"}
-            outcome = run_tests(lang, body.source.replace("\r\n", "\n"), tl, ml, cases)
+            outcome = run_tests(lang, body.source.replace("\r\n", "\n"), tl, ml, cases, spec)
     finally:
         with _state_lock:
             _running_tests.discard(key)

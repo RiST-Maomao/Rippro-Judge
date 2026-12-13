@@ -17,12 +17,14 @@ from sqlalchemy import select, update
 from ..db import SessionLocal
 from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Submission, SubmissionResult
 from ..timeutil import utcnow
-from .checker import outputs_match
+from .checker import CheckerError, Judge, JudgeSpec
 from .languages import LANGUAGES, Language
 from .sandbox import Workspace, compile_in, execute
 from .scheduler import cpu_lock
 
 log = logging.getLogger("judge")
+# 判定プログラムの不具合の詳細（ソースの一部が含まれうる）は参加者に見せずログにだけ残す
+CHECKER_FAILURE_MESSAGE = "判定プログラムでエラーが発生しました。運営に連絡してください。"
 
 
 def natural_key(name: str):
@@ -52,6 +54,7 @@ def judge_source(
     time_limit_ms: int,
     memory_limit_mb: int,
     testcases: list[tuple[str, bytes, bytes]],
+    spec: JudgeSpec = JudgeSpec(),
 ) -> JudgeOutcome:
     """ソースをコンパイルし、テストケースを順に実行して判定する。
 
@@ -59,6 +62,11 @@ def judge_source(
     """
     if not testcases:
         return JudgeOutcome(status=IE, compile_message="テストケースが登録されていません。")
+    try:
+        judge = Judge(spec)
+    except CheckerError:
+        log.exception("checker compile failed")
+        return JudgeOutcome(status=IE, compile_message=CHECKER_FAILURE_MESSAGE)
     with Workspace() as ws:
         ws.write_source(lang.source_name, source)
         message = ""
@@ -71,7 +79,11 @@ def judge_source(
         for name, input_data, expected in testcases:
             res = execute(ws, lang.run_cmd, input_data, time_limit_ms, memory_limit_mb)
             if res.status == "OK":
-                status = AC if outputs_match(res.output, expected) else WA
+                try:
+                    status = AC if judge.accepts(ws, input_data, res.output, expected) else WA
+                except CheckerError:
+                    log.exception("checker failed on case %s", name)
+                    return JudgeOutcome(status=IE, compile_message=CHECKER_FAILURE_MESSAGE)
             else:
                 status = {"TLE": TLE, "MLE": MLE}.get(res.status, RE)
             outcome.cases.append(CaseResult(name, status, res.time_ms, res.memory_kb))
@@ -93,13 +105,14 @@ def judge_submission(submission_id: int) -> None:
         cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
         case_data = [(c.name, c.input_data, c.output_data) for c in cases]
         source, tl, ml = sub.source, problem.time_limit_ms, problem.memory_limit_mb
+        spec = JudgeSpec.of(problem)
 
     if lang is None:
         outcome = JudgeOutcome(status=IE, compile_message=f"未対応の言語です: {sub.language}")
     else:
         try:
             with cpu_lock.high():  # コードテスト・構文チェックより優先する
-                outcome = judge_source(lang, source, tl, ml, case_data)
+                outcome = judge_source(lang, source, tl, ml, case_data, spec)
         except Exception as e:  # ジャッジ環境側の問題
             log.exception("judge failed: submission %s", submission_id)
             outcome = JudgeOutcome(status=IE, compile_message=f"内部エラー: {e}")

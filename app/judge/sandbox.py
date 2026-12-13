@@ -169,6 +169,15 @@ def run_limited(
     )
 
 
+def sandbox_dir(path: Path) -> Path:
+    """SANDBOX_USER だけが使えるディレクトリを作る。"""
+    path.mkdir(mode=0o700)
+    ids = _sandbox_ids()
+    if ids is not None:
+        os.chown(path, ids[0], ids[1])
+    return path
+
+
 class Workspace:
     """1 提出ぶんの作業ディレクトリ。
 

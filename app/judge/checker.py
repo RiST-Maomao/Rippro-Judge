@@ -1,6 +1,53 @@
-"""出力の比較。行末の空白と末尾の空行の違いは無視する。"""
+"""出力の判定。
+
+- exact   … 完全一致（行末の空白と末尾の空行の違いは無視）
+- float   … 空白区切りで値を比べ、数値は絶対誤差か相対誤差が許容値以下なら一致とみなす
+- special … 作問者が書いた判定プログラム（testlib の checker と同じ形式）で判定する
+            `checker 入力 提出者の出力 想定解の出力` を実行し、終了コード 0 なら AC、1/2 なら WA。
+"""
 from __future__ import annotations
 
+import hashlib
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import config
+
+EXACT, FLOAT, SPECIAL = "exact", "float", "special"
+JUDGE_MODES = {
+    EXACT: "完全一致",
+    FLOAT: "誤差許容（小数）",
+    SPECIAL: "特別ジャッジ（判定プログラム）",
+}
+
+CHECKER_TIME_LIMIT_SEC = 10
+CHECKER_MEMORY_MB = 1024
+CHECKER_COMPILE_TIMEOUT_SEC = 120  # testlib.h は重いので長めに取る
+
+
+@dataclass(frozen=True)
+class JudgeSpec:
+    mode: str = EXACT
+    tolerance: float = 1e-6
+    checker_source: str = ""
+
+    @classmethod
+    def of(cls, problem) -> JudgeSpec:
+        return cls(problem.judge_mode or EXACT, problem.float_tolerance or 0.0, problem.checker_source or "")
+
+
+class CheckerError(Exception):
+    """判定プログラムのコンパイル失敗や異常終了（作問者側の問題なので IE にする）。"""
+
+
+# ---------- 完全一致 ----------
 
 def _normalize(data: bytes) -> list[str]:
     text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -12,3 +59,126 @@ def _normalize(data: bytes) -> list[str]:
 
 def outputs_match(actual: bytes, expected: bytes) -> bool:
     return _normalize(actual) == _normalize(expected)
+
+
+# ---------- 誤差許容 ----------
+
+_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+
+
+def floats_match(actual: bytes, expected: bytes, tolerance: float) -> bool:
+    """空白区切りのトークンを順に比べる。両方が数値なら |a-b| <= tol または |a-b| <= tol*|b| で一致。"""
+    a_tokens = actual.decode("utf-8", errors="replace").split()
+    e_tokens = expected.decode("utf-8", errors="replace").split()
+    if len(a_tokens) != len(e_tokens):
+        return False
+    for a, e in zip(a_tokens, e_tokens):
+        if a == e:
+            continue
+        if not (_NUMBER.fullmatch(a) and _NUMBER.fullmatch(e)):
+            return False
+        x, y = float(a), float(e)
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return False
+        diff = abs(x - y)
+        if diff > tolerance and diff > tolerance * abs(y):
+            return False
+    return True
+
+
+# ---------- 特別ジャッジ ----------
+
+_cache_lock = threading.Lock()
+_cache_dir: Path | None = None
+
+
+def _checker_cache_dir() -> Path:
+    global _cache_dir
+    if _cache_dir is None:
+        _cache_dir = Path(tempfile.mkdtemp(prefix="rippro-checkers-"))  # root だけが書ける
+        os.chmod(_cache_dir, 0o700)
+    return _cache_dir
+
+
+def checker_compile_cmd() -> tuple[str, ...]:
+    include = []
+    for d in (config.TESTLIB_DIR, config.PCH_INCLUDE_DIR):
+        if d:
+            include += ["-I", d]
+    return (config.CXX, *config.CXX_FLAGS, *include, "-o", "checker", "checker.cpp")
+
+
+def compile_checker(source: str) -> Path:
+    """判定プログラムをコンパイルして実行ファイルのパスを返す（ソースが同じなら使い回す）。"""
+    from .sandbox import Workspace, compile_in  # 循環 import を避ける
+
+    if not source.strip():
+        raise CheckerError("判定プログラムが登録されていません。")
+    digest = hashlib.sha256(source.encode()).hexdigest()
+    with _cache_lock:
+        binary = _checker_cache_dir() / digest
+        if binary.exists():
+            return binary
+        with Workspace() as ws:
+            ws.write_source("checker.cpp", source)
+            ok, message = compile_in(ws, checker_compile_cmd(), timeout_sec=CHECKER_COMPILE_TIMEOUT_SEC)
+            if not ok:
+                raise CheckerError("判定プログラムのコンパイルに失敗しました。\n" + message)
+            shutil.copyfile(ws.build / "checker", binary)
+        os.chmod(binary, 0o700)
+        return binary
+
+
+def run_checker(ws, binary: Path, input_data: bytes, output: bytes, answer: bytes) -> tuple[bool, str]:
+    """判定プログラムを実行して (AC か, 判定プログラムのメッセージ) を返す。"""
+    from .sandbox import run_limited, sandbox_dir
+
+    check_dir = sandbox_dir(ws.root / "check")
+    try:
+        for name, data in (("input.txt", input_data), ("output.txt", output), ("answer.txt", answer)):
+            (check_dir / name).write_bytes(data)
+        shutil.copyfile(binary, check_dir / "checker")
+        os.chmod(check_dir / "checker", 0o755)
+        for name in ("input.txt", "output.txt", "answer.txt"):
+            os.chmod(check_dir / name, 0o644)
+        msg_path = ws.io / "checker.txt"
+        with open(msg_path, "wb") as msg:
+            res = run_limited(
+                ("./checker", "input.txt", "output.txt", "answer.txt"),
+                cwd=check_dir,
+                result_dir=ws.io,
+                stdin=subprocess.DEVNULL,
+                stdout=msg,
+                stderr=subprocess.STDOUT,
+                cpu_limit_sec=CHECKER_TIME_LIMIT_SEC,
+                wall_limit_sec=CHECKER_TIME_LIMIT_SEC * 3,
+                memory_mb=CHECKER_MEMORY_MB,
+            )
+        message = msg_path.read_bytes()[:2000].decode("utf-8", errors="replace").strip()
+    finally:
+        shutil.rmtree(check_dir, ignore_errors=True)
+    if res.wall_timeout or res.cpu_sec > CHECKER_TIME_LIMIT_SEC:
+        raise CheckerError("判定プログラムが時間内に終わりませんでした。")
+    if res.signal is None and res.exit_code == 0:
+        return True, message
+    if res.signal is None and res.exit_code in (1, 2):  # testlib の WA / PE
+        return False, message
+    raise CheckerError(f"判定プログラムが異常終了しました（終了コード {res.exit_code}, シグナル {res.signal}）。\n{message}")
+
+
+class Judge:
+    """1 回のジャッジ（またはコードテスト）の間、判定方法を保持する。"""
+
+    def __init__(self, spec: JudgeSpec) -> None:
+        self.spec = spec
+        self._binary: Path | None = None
+        if spec.mode == SPECIAL:
+            self._binary = compile_checker(spec.checker_source)
+
+    def accepts(self, ws, input_data: bytes, output: bytes, expected: bytes) -> bool:
+        if self.spec.mode == FLOAT:
+            return floats_match(output, expected, self.spec.tolerance)
+        if self.spec.mode == SPECIAL:
+            ok, _ = run_checker(ws, self._binary, input_data, output, expected)
+            return ok
+        return outputs_match(output, expected)

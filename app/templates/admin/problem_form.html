@@ -20,6 +20,42 @@
     <label>点数<input type="number" name="points" value="{{ problem.points }}" min="0" required></label>
     <label>実行時間制限 (ms)<input type="number" name="time_limit_ms" value="{{ problem.time_limit_ms }}" min="100" max="20000" required></label>
     <label>メモリ制限 (MB)<input type="number" name="memory_limit_mb" value="{{ problem.memory_limit_mb }}" min="16" max="1024" required></label>
+    <fieldset class="span2 judge-mode">
+      <legend>判定方法</legend>
+      <div class="radio-row">
+        {% for key, label in JUDGE_MODES.items() %}
+        <label class="radio"><input type="radio" name="judge_mode" value="{{ key }}" {{ 'checked' if problem.judge_mode == key }}> {{ label }}</label>
+        {% endfor %}
+      </div>
+      <div data-mode="float">
+        <label>許容誤差（絶対誤差か相対誤差がこれ以下なら正解）
+          <input type="number" name="float_tolerance" value="{{ '%g'|format(problem.float_tolerance) }}" step="any" min="0" max="1">
+        </label>
+        <p class="muted small">出力を空白・改行で区切って 1 つずつ比べます。数値どうしは誤差を許し、文字列（Yes / No など）は完全一致で比べます。</p>
+      </div>
+      <div data-mode="special">
+        <label><span>判定プログラム（C++。<code>#include "testlib.h"</code> が使えます）</span>
+          <textarea name="checker_source" rows="16" class="code" spellcheck="false" placeholder="#include &quot;testlib.h&quot;
+using namespace std;
+
+// 例: 「和が S になる 2 つの整数を出力せよ（答えは複数ある）」を判定する
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    long long s = inf.readLong();          // inf: 入力ファイル
+    long long a = ouf.readLong();          // ouf: 提出者の出力
+    long long b = ouf.readLong();
+    // ans: 想定解の出力（必要なら ans.readLong() などで読む）
+    if (a + b != s) quitf(_wa, &quot;a + b = %lld, expected %lld&quot;, a + b, s);
+    quitf(_ok, &quot;correct&quot;);
+}">{{ problem.checker_source }}</textarea>
+        </label>
+        <p class="muted small">
+          <code>checker 入力 提出者の出力 想定解の出力</code> の形で実行され、終了コード 0 なら AC、それ以外なら WA です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
+          「想定解の出力」にはテストケースの出力ファイルが渡されます。答えが複数ある問題でも、想定解の出力ファイルには答えを 1 つ入れておいてください。
+          保存するとコンパイルできるか確認します。
+        </p>
+      </div>
+    </fieldset>
     <label class="span2">問題文（Markdown。数式は $...$ / $$...$$、画像は ![説明](ファイル名) で書けます）
       <textarea name="statement" rows="18" class="code">{{ problem.statement }}</textarea>
     </label>
@@ -40,15 +76,24 @@
   <form method="post" action="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/update" class="form sample-edit">
     <div class="card-head"><h3>{{ c.name }}</h3>
       <span>
-        <button class="btn btn-small" type="submit">保存</button>
+        {% if not (sample_preview(c.input_data).truncated or sample_preview(c.output_data).truncated) %}<button class="btn btn-small" type="submit">保存</button>{% endif %}
         <button class="btn btn-small btn-ghost" type="submit" formaction="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/toggle_sample">サンプルから外す</button>
         <button class="btn btn-small btn-ghost danger" type="submit" formaction="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/delete" onclick="return confirm('ケース {{ c.name }} を削除しますか？')">削除</button>
       </span>
     </div>
+    {% set pin, pout = sample_preview(c.input_data), sample_preview(c.output_data) %}
+    {% if pin.truncated or pout.truncated %}
+    <p class="muted small">大きいサンプルのため、ここでは編集できません（入力 {{ pin.size }}・出力 {{ pout.size }}）。変更するときはテストケースとしてアップロードし直してください。</p>
+    <div class="grid2">
+      <div><span class="field-label">入力（先頭）</span><pre>{{ pin.text }}</pre></div>
+      <div><span class="field-label">出力（先頭）</span><pre>{{ pout.text }}</pre></div>
+    </div>
+    {% else %}
     <div class="grid2">
       <label>入力<textarea name="input_text" rows="5" class="code">{{ c.input_data.decode("utf-8", "replace") }}</textarea></label>
       <label>出力<textarea name="output_text" rows="5" class="code">{{ c.output_data.decode("utf-8", "replace") }}</textarea></label>
     </div>
+    {% endif %}
   </form>
   {% endfor %}
   <form method="post" action="/admin/problems/{{ problem.id }}/samples" class="form sample-edit">
@@ -143,4 +188,18 @@
 </section>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script src="{{ static_url("common.js") }}"></script>{% endblock %}
+{% block scripts %}
+<script src="{{ static_url("common.js") }}"></script>
+<script>
+  // 選んだ判定方法の設定欄だけを表示する
+  (function () {
+    const radios = document.querySelectorAll("input[name=judge_mode]");
+    const update = () => {
+      const mode = document.querySelector("input[name=judge_mode]:checked")?.value;
+      document.querySelectorAll("[data-mode]").forEach((el) => { el.hidden = el.dataset.mode !== mode; });
+    };
+    radios.forEach((r) => r.addEventListener("change", update));
+    update();
+  })();
+</script>
+{% endblock %}

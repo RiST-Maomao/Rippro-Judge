@@ -176,3 +176,13 @@ tr.solved td { background: #f3fbf5; }
 .test-io h4 { margin: 0 0 .25rem; font-size: .85rem; }
 .test-io pre, .compile-msg { margin: 0; max-height: 240px; overflow: auto; }
 @media (max-width: 700px) { .test-io.three, .test-io.two { grid-template-columns: 1fr; } }
+
+/* ---------- 判定方法 ---------- */
+.judge-mode { border: 1px solid var(--line); border-radius: 8px; padding: .6rem .9rem .8rem; display: flex; flex-direction: column; gap: .6rem; }
+.judge-mode legend { font-weight: 600; font-size: .92rem; padding: 0 .3rem; }
+.judge-mode [hidden] { display: none; }
+.radio-row { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; }
+.radio { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: .35rem; font-weight: 400; }
+.radio input { width: auto; }
+.sample-actions { display: inline-flex; gap: .3rem; }
+.judge-note { color: var(--primary); font-weight: 600; }

@@ -7,11 +7,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .checker import outputs_match
+from .checker import CheckerError, Judge, JudgeSpec
 from .languages import Language
 from .sandbox import Workspace, compile_in, execute
 
-OUTPUT_DISPLAY_LIMIT = 64 * 1024
+OUTPUT_DISPLAY_LIMIT = 16 * 1024
 SYNTAX_CHECK_TIMEOUT_SEC = 15
 
 
@@ -44,8 +44,15 @@ def run_tests(
     time_limit_ms: int,
     memory_limit_mb: int,
     cases: list[tuple[str, bytes, bytes | None]],
+    spec: JudgeSpec = JudgeSpec(),
 ) -> TestOutcome:
     """全ケースを実行して出力と判定を返す（ジャッジと違い途中で打ち切らない）。"""
+    judge = None
+    if any(expected is not None for _, _, expected in cases):
+        try:
+            judge = Judge(spec)
+        except CheckerError:
+            judge = None  # 判定できないケースは「判定なし」で出力だけ見せる
     with Workspace() as ws:
         ws.write_source(lang.source_name, source)
         message = ""
@@ -58,10 +65,13 @@ def run_tests(
             res = execute(ws, lang.run_cmd, input_data, time_limit_ms, memory_limit_mb)
             if res.status != "OK":
                 verdict = res.status
-            elif expected is None:
+            elif expected is None or judge is None:
                 verdict = "OK"
             else:
-                verdict = "AC" if outputs_match(res.output, expected) else "WA"
+                try:
+                    verdict = "AC" if judge.accepts(ws, input_data, res.output, expected) else "WA"
+                except CheckerError:
+                    verdict = "OK"
             outcome.results.append(TestCaseResult(
                 name=name,
                 input=_text(input_data),

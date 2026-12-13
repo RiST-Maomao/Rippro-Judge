@@ -6,6 +6,7 @@ from datetime import datetime
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     LargeBinary,
@@ -89,6 +90,10 @@ class Problem(Base):
     points: Mapped[int] = mapped_column(Integer, default=100)
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+    # 判定方法: exact（完全一致）/ float（誤差許容）/ special（特別ジャッジ）
+    judge_mode: Mapped[str] = mapped_column(String(16), default="exact")
+    float_tolerance: Mapped[float] = mapped_column(Float, default=1e-6)  # 絶対誤差・相対誤差の許容値
+    checker_source: Mapped[str] = mapped_column(Text, default="")  # 特別ジャッジの C++ ソース（testlib 可）
 
     testcases: Mapped[list[Testcase]] = relationship(
         back_populates="problem", cascade="all, delete-orphan", passive_deletes=True

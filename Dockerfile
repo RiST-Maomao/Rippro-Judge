@@ -19,7 +19,14 @@ ENV CXX=g++ \
     CXX_FLAGS="-std=gnu++23 -O2 -DONLINE_JUDGE" \
     CPP_LABEL="C++ (GCC 15.2.0)" \
     PCH_INCLUDE_DIR=/opt/pch \
+    TESTLIB_DIR=/opt/testlib \
     SANDBOX_USER=judge
+
+# 特別ジャッジ（判定プログラム）で #include "testlib.h" を使えるようにする（MIT ライセンス）
+ARG TESTLIB_VERSION=0.9.41
+RUN mkdir -p /opt/testlib \
+    && curl -fsSL "https://raw.githubusercontent.com/MikeMirzayanov/testlib/${TESTLIB_VERSION}/testlib.h" -o /opt/testlib/testlib.h \
+    && chmod -R a+rX /opt/testlib
 
 # bits/stdc++.h のプリコンパイル済みヘッダを作る（CPU の少ない環境でコンパイル時間を大幅に短縮する）。
 RUN HDR="$(find /usr/local/include/c++ -path '*/bits/stdc++.h' | head -n 1)" \
