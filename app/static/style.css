@@ -114,6 +114,7 @@ tr.solved td { background: #f3fbf5; }
 .v-ac { background: var(--ac); }
 .v-wj, .v-judging { background: var(--wj); }
 .v-ie { background: #6941c6; }
+.v-ok { background: #2563eb; }
 
 /* standings */
 .standings th.cell-h, .standings td.cell { text-align: center; min-width: 64px; }
@@ -135,3 +136,43 @@ tr.solved td { background: #f3fbf5; }
 .statement h2, .statement h3 { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 .statement table { border-collapse: collapse; }
 .statement td, .statement th { border: 1px solid var(--line); padding: 4px 8px; }
+
+/* ---------- ページ内ナビ ---------- */
+.page-nav { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0 0 .5rem; }
+.subnav { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: -.25rem 0 1rem; font-size: .92rem; }
+
+/* ---------- 問題文の画像・サンプル ---------- */
+.statement img { max-width: 100%; height: auto; display: block; margin: .75rem auto; }
+.sample-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1.25rem; }
+.sample-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.sample-head h3 { margin: 0; font-size: 1rem; }
+.sample pre { margin: .4rem 0 0; min-height: 2.5em; }
+@media (max-width: 700px) { .sample-pair { grid-template-columns: 1fr; } }
+.sample-edit { border-top: 1px solid #e5e7eb; padding-top: .75rem; margin-top: .75rem; }
+.sample-edit h3 { margin: 0; font-size: 1rem; }
+.sample-edit .card-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.asset { margin: 0; border: 1px solid #e5e7eb; border-radius: 8px; padding: .5rem; }
+.asset img { width: 100%; height: 130px; object-fit: contain; background: #f8f9fa; }
+.asset figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .4rem; font-size: .8rem; }
+.asset code { word-break: break-all; }
+
+/* ---------- 提出フォーム・エディタ ---------- */
+.field { display: flex; flex-direction: column; gap: .3rem; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.field-label { font-weight: 600; font-size: .92rem; }
+.syntax-error { color: #c0262d; }
+.code-editor { height: 420px; border: 1px solid #ced4da; border-radius: 6px; overflow: hidden; }
+.actions-left { display: flex; flex-wrap: wrap; gap: .5rem; }
+.custom-run { display: flex; flex-direction: column; gap: .5rem; }
+.custom-run[hidden] { display: none; }
+.test-results:empty { display: none; }
+.test-summary { display: flex; align-items: center; gap: .5rem; font-weight: 600; margin: .25rem 0 .5rem; }
+.test-case { border: 1px solid #e5e7eb; border-radius: 6px; padding: .4rem .7rem; margin-bottom: .5rem; }
+.test-case summary { cursor: pointer; display: flex; align-items: center; gap: .5rem; }
+.test-io { display: grid; gap: .75rem; margin-top: .5rem; }
+.test-io.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.test-io.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.test-io h4 { margin: 0 0 .25rem; font-size: .85rem; }
+.test-io pre, .compile-msg { margin: 0; max-height: 240px; overflow: auto; }
+@media (max-width: 700px) { .test-io.three, .test-io.two { grid-template-columns: 1fr; } }

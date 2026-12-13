@@ -62,3 +62,5 @@ COMPILE_TIMEOUT_SEC = float(_env("COMPILE_TIMEOUT_SEC", "60"))
 WALL_TIME_FACTOR = float(_env("WALL_TIME_FACTOR", "10"))
 MAX_OUTPUT_MB = int(_env("MAX_OUTPUT_MB", "64"))
 MAX_SOURCE_BYTES = int(_env("MAX_SOURCE_BYTES", str(64 * 1024)))
+# エディタの赤波線（サーバーでの構文チェック）。CPU が足りないときは 0 にして無効化できる。
+SYNTAX_CHECK_ENABLED = _env("SYNTAX_CHECK_ENABLED", "1") == "1"

@@ -7,6 +7,10 @@
   onload="renderMathInElement(document.getElementById('statement'), {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false})"></script>
 {% endblock %}
 {% block content %}
+<div class="page-nav">
+  <a href="/problems">← 問題一覧</a>
+  {% if is_admin %}<a class="btn btn-small" href="/admin/problems/{{ problem.id }}">✎ 編集画面に戻る</a>{% endif %}
+</div>
 <h1><span class="label">{{ problem.label }}</span> {{ problem.title }}</h1>
 <p class="meta">
   点数: <strong>{{ problem.points }}</strong> ·
@@ -14,7 +18,22 @@
   メモリ制限: {{ problem.memory_limit_mb }} MB
 </p>
 <article id="statement" class="card statement">
-  {{ problem.statement|statement }}
+  {{ problem.statement|statement("/problems/%d/assets/"|format(problem.id)) }}
+
+  {% for c in samples %}
+  <div class="sample-pair">
+    <div class="sample">
+      <div class="sample-head"><h3>入力例 {{ loop.index }}</h3>
+        <button type="button" class="btn btn-small btn-ghost" data-copy-target="sample-in-{{ loop.index }}">コピー</button></div>
+      <pre id="sample-in-{{ loop.index }}">{{ c.input_data.decode("utf-8", "replace") }}</pre>
+    </div>
+    <div class="sample">
+      <div class="sample-head"><h3>出力例 {{ loop.index }}</h3>
+        <button type="button" class="btn btn-small btn-ghost" data-copy-target="sample-out-{{ loop.index }}">コピー</button></div>
+      <pre id="sample-out-{{ loop.index }}">{{ c.output_data.decode("utf-8", "replace") }}</pre>
+    </div>
+  </div>
+  {% endfor %}
 </article>
 
 <section class="card">
@@ -28,4 +47,8 @@
     <p>提出するには <a href="/login">ログイン</a> してください。</p>
   {% endif %}
 </section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_url("common.js") }}"></script>
+{% if team %}{% include "_editor_scripts.html" %}{% endif %}
 {% endblock %}

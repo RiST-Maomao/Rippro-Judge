@@ -80,3 +80,26 @@ def test_no_env_leak():
 
 def test_no_testcases_is_ie():
     assert run(AC_SRC, cases=[]).status == "IE"
+
+
+def test_code_test_runs_all_samples():
+    from app.judge.codetest import run_tests
+
+    wrong_on_second = AC_SRC.replace("cout<<a+b", "cout<<(a==10?0:a+b)")
+    out = run_tests(CPP, wrong_on_second, 2000, 256, CASES + [("free", b"4 5\n", None)])
+    assert out.compile_ok
+    # ジャッジと違い途中で止めず全ケース実行する
+    assert [r.verdict for r in out.results] == ["AC", "WA", "OK"]
+    assert out.results[1].output.strip() == "0" and out.results[1].expected.strip() == "30"
+    assert run_tests(CPP, "int main(){", 2000, 256, CASES).compile_ok is False
+
+
+def test_syntax_check_reports_missing_semicolon():
+    from app.judge.codetest import syntax_check
+
+    src = "#include <cstdio>\nint main() {\n    int x = 1\n    printf(\"%d\", x);\n}\n"
+    diags = syntax_check(CPP, src)
+    errors = [d for d in diags if d.severity == "error"]
+    # GCC は次の行の先頭で報告するが、VS Code と同じく ; が抜けた行の末尾に線を引く
+    assert errors and (errors[0].line, errors[0].column) == (3, 14) and ";" in errors[0].message
+    assert syntax_check(CPP, AC_SRC) == []

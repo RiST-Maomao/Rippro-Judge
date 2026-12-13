@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ contest.name }}{% endblock %} - Rippro Judge</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="{{ static_url("style.css") }}">
   {% block head %}{% endblock %}
 </head>
 <body>
@@ -12,6 +12,7 @@
   <div class="wrap topbar-inner">
     <a class="brand" href="/">{{ contest.name }}</a>
     <nav class="nav">
+      <a href="/">ホーム</a>
       <a href="/problems">問題</a>
       <a href="/submit">提出</a>
       {% if team %}<a href="/submissions">チームの提出</a>{% endif %}

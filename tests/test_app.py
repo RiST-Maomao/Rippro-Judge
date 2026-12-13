@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.main import app
-from app.models import AC, CE, WA, Contest, Problem, Submission, Team, User
+from app.models import AC, CE, WA, Contest, Problem, Submission, Team, Testcase, User
 from app.timeutil import to_input_value, utcnow
 
 
@@ -161,3 +161,65 @@ def test_admin_pages_require_login():
 def test_head_root_for_health_probe():
     with TestClient(app) as c:
         assert c.head("/").status_code == 200
+
+
+PNG_1PX = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+)
+
+
+def test_samples_and_images(admin):
+    admin.post("/admin/contest", data={
+        "name": "c", "start_at": to_input_value(utcnow() - timedelta(minutes=1)), "end_at": "",
+        "registration_open": "on", "penalty_minutes": "5",
+    })
+    admin.post("/admin/problems/new", data={
+        "label": "S", "title": "図のある問題", "statement": "下の図を見よ。\n\n![図1](fig.png)", "points": "100",
+        "time_limit_ms": "2000", "memory_limit_mb": "256",
+    })
+    with SessionLocal() as db:
+        pid = db.scalars(select(Problem.id).where(Problem.label == "S")).one()
+
+    # 画面からサンプルを追加・ファイル名に sample を含むケースは自動でサンプル
+    r = admin.post(f"/admin/problems/{pid}/samples", data={"input_text": "1 2", "output_text": "3"})
+    assert "サンプル sample1 を追加しました" in r.text
+    admin.post(f"/admin/problems/{pid}/testcases", files=[
+        ("files", ("sample_2.in", b"5 5\n")), ("files", ("sample_2.out", b"10\n")),
+        ("files", ("big.in", b"7 8\n")), ("files", ("big.out", b"15\n")),
+    ])
+    # 画像のアップロード（画像でないファイルは拒否）
+    r = admin.post(f"/admin/problems/{pid}/assets", files=[
+        ("files", ("fig.png", PNG_1PX, "image/png")), ("files", ("evil.svg", b"<svg onload=alert(1)>", "image/svg+xml")),
+    ])
+    assert "1 個の画像を登録しました" in r.text and "evil.svg" in r.text
+
+    page = admin.get(f"/problems/{pid}").text
+    assert f'src="/problems/{pid}/assets/fig.png"' in page
+    assert "入力例 1" in page and "入力例 2" in page and "入力例 3" not in page  # big はサンプルではない
+    assert 'data-copy-target="sample-in-1"' in page
+    assert "15\n" not in page  # 隠しケースの出力は見えない
+    assert "編集画面に戻る" in page  # 管理者には編集画面に戻るボタン
+    img = admin.get(f"/problems/{pid}/assets/fig.png")
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png"
+
+    # 参加者には編集ボタンが出ない。開始前は画像も見えない
+    erin = user_client("erin@example.com", "Erin")
+    assert "編集画面に戻る" not in erin.get(f"/problems/{pid}").text
+    admin.post("/admin/contest", data={
+        "name": "c", "start_at": to_input_value(utcnow() + timedelta(hours=1)), "end_at": "",
+        "registration_open": "on", "penalty_minutes": "5",
+    })
+    assert erin.get(f"/problems/{pid}/assets/fig.png").status_code == 404
+
+    # サンプルから外すと問題ページから消える
+    with SessionLocal() as db:
+        cid = db.scalars(select(Testcase.id).where(Testcase.problem_id == pid, Testcase.name == "sample1")).one()
+    admin.post(f"/admin/problems/{pid}/testcases/{cid}/toggle_sample")
+    assert "入力例 2" not in admin.get(f"/problems/{pid}").text
+
+
+def test_api_requires_login():
+    with TestClient(app) as c:
+        assert c.post("/api/test", json={"problem_id": 1, "source": "x"}).status_code == 401
+        assert c.post("/api/syntax-check", json={"source": "x"}).status_code == 401

@@ -20,6 +20,7 @@ from ..timeutil import utcnow
 from .checker import outputs_match
 from .languages import LANGUAGES, Language
 from .sandbox import Workspace, compile_in, execute
+from .scheduler import cpu_lock
 
 log = logging.getLogger("judge")
 
@@ -97,7 +98,8 @@ def judge_submission(submission_id: int) -> None:
         outcome = JudgeOutcome(status=IE, compile_message=f"未対応の言語です: {sub.language}")
     else:
         try:
-            outcome = judge_source(lang, source, tl, ml, case_data)
+            with cpu_lock.high():  # コードテスト・構文チェックより優先する
+                outcome = judge_source(lang, source, tl, ml, case_data)
         except Exception as e:  # ジャッジ環境側の問題
             log.exception("judge failed: submission %s", submission_id)
             outcome = JudgeOutcome(status=IE, compile_message=f"内部エラー: {e}")

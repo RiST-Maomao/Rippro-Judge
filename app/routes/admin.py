@@ -10,7 +10,8 @@ from ..auth import hash_password, is_admin, verify_admin_password
 from ..contest import get_contest, list_problems
 from ..db import get_db
 from ..judge.worker import natural_key, worker
-from ..models import WJ, Problem, Submission, SubmissionResult, Team, Testcase, User
+from ..assets import detect_image_type, sanitize_asset_name
+from ..models import WJ, Problem, ProblemAsset, Submission, SubmissionResult, Team, Testcase, User
 from ..testcase_upload import collect
 from ..timeutil import parse_jst_input
 from ..web import flash, redirect, render
@@ -226,10 +227,12 @@ async def upload_testcases(
 
     existing = {c.name: c for c in problem.testcases}
     for name, (inp, out) in pairs.items():
+        sample = "sample" in name.lower()  # 名前に sample を含むケースはサンプルにする
         if name in existing:
             existing[name].input_data, existing[name].output_data = inp, out
+            existing[name].is_sample = existing[name].is_sample or sample
         else:
-            problem.testcases.append(Testcase(name=name, input_data=inp, output_data=out))
+            problem.testcases.append(Testcase(name=name, input_data=inp, output_data=out, is_sample=sample))
     db.commit()
     for w in warnings:
         flash(request, w, "warn")
@@ -273,6 +276,127 @@ def delete_all_testcases(problem_id: int, request: Request, db: Session = Depend
     db.commit()
     flash(request, "全てのテストケースを削除しました。", "success")
     return redirect(f"/admin/problems/{problem_id}")
+
+
+# ---------- サンプル ----------
+
+def _normalize_case_text(text: str) -> bytes:
+    text = text.replace("\r\n", "\n")
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text.encode("utf-8")
+
+
+@router.post("/problems/{problem_id}/samples")
+def add_sample(
+    problem_id: int,
+    request: Request,
+    input_text: str = Form(""),
+    output_text: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    names = {c.name for c in problem.testcases}
+    n = 1
+    while f"sample{n}" in names:
+        n += 1
+    problem.testcases.append(Testcase(
+        name=f"sample{n}", input_data=_normalize_case_text(input_text),
+        output_data=_normalize_case_text(output_text), is_sample=True,
+    ))
+    db.commit()
+    flash(request, f"サンプル sample{n} を追加しました。", "success")
+    return redirect(f"/admin/problems/{problem_id}#samples")
+
+
+def _get_case(db: Session, problem_id: int, case_id: int) -> Testcase:
+    case = db.get(Testcase, case_id)
+    if case is None or case.problem_id != problem_id:
+        raise HTTPException(404)
+    return case
+
+
+@router.post("/problems/{problem_id}/testcases/{case_id}/update")
+def update_testcase(
+    problem_id: int,
+    case_id: int,
+    request: Request,
+    input_text: str = Form(""),
+    output_text: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    case = _get_case(db, problem_id, case_id)
+    case.input_data = _normalize_case_text(input_text)
+    case.output_data = _normalize_case_text(output_text)
+    db.commit()
+    flash(request, f"ケース {case.name} を保存しました。", "success")
+    return redirect(f"/admin/problems/{problem_id}#samples")
+
+
+@router.post("/problems/{problem_id}/testcases/{case_id}/toggle_sample")
+def toggle_sample(problem_id: int, case_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    case = _get_case(db, problem_id, case_id)
+    case.is_sample = not case.is_sample
+    db.commit()
+    flash(request, f"ケース {case.name} を{'サンプルにしました' if case.is_sample else 'サンプルから外しました'}。", "success")
+    return redirect(f"/admin/problems/{problem_id}#samples")
+
+
+# ---------- 問題文の画像 ----------
+
+MAX_ASSET_BYTES = 2 * 1024 * 1024
+
+
+@router.post("/problems/{problem_id}/assets")
+async def upload_assets(
+    problem_id: int,
+    request: Request,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    existing = {a.name: a for a in problem.assets}
+    added = 0
+    for f in files:
+        if not f.filename:
+            continue
+        data = await f.read(MAX_ASSET_BYTES + 1)
+        name = sanitize_asset_name(f.filename)
+        content_type = detect_image_type(data)
+        if len(data) > MAX_ASSET_BYTES:
+            flash(request, f"{f.filename}: 2MB を超えるため登録できません。", "error")
+        elif content_type is None:
+            flash(request, f"{f.filename}: PNG / JPEG / GIF / WebP の画像のみ登録できます。", "error")
+        elif not name:
+            flash(request, f"{f.filename}: ファイル名が不正です。", "error")
+        elif name in existing:
+            existing[name].data, existing[name].content_type = data, content_type
+            added += 1
+        else:
+            problem.assets.append(ProblemAsset(name=name, content_type=content_type, data=data))
+            added += 1
+    db.commit()
+    if added:
+        flash(request, f"{added} 個の画像を登録しました。問題文に ![説明](ファイル名) と書くと表示されます。", "success")
+    return redirect(f"/admin/problems/{problem_id}#assets")
+
+
+@router.post("/problems/{problem_id}/assets/{asset_id}/delete")
+def delete_asset(problem_id: int, asset_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    db.execute(delete(ProblemAsset).where(ProblemAsset.id == asset_id, ProblemAsset.problem_id == problem_id))
+    db.commit()
+    flash(request, "画像を削除しました。", "success")
+    return redirect(f"/admin/problems/{problem_id}#assets")
 
 
 # ---------- チーム・アカウント ----------

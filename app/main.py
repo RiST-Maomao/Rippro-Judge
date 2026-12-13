@@ -13,7 +13,7 @@ from .contest import get_contest
 from .db import SessionLocal, engine
 from .judge.worker import worker
 from .migrate import run_migrations
-from .routes import admin, auth, public
+from .routes import admin, api, auth, public
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -42,6 +42,7 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 app.include_router(public.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(api.router)
 
 
 @app.get("/healthz", include_in_schema=False)

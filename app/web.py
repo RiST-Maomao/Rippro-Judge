@@ -25,6 +25,21 @@ templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
 templates.env.globals["LANGUAGES"] = LANGUAGES
 
 
+_STATIC_DIR = Path(__file__).parent / "static"
+
+
+def static_url(name: str) -> str:
+    """更新後に古いファイルがブラウザのキャッシュに残らないよう、更新時刻を付けた URL を返す。"""
+    try:
+        version = int((_STATIC_DIR / name).stat().st_mtime)
+    except OSError:
+        version = 0
+    return f"/static/{name}?v={version}"
+
+
+templates.env.globals["static_url"] = static_url
+
+
 def flash(request: Request, message: str, category: str = "info") -> None:
     items = request.session.get("flash", [])
     items.append([category, message])

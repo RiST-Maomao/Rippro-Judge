@@ -13,6 +13,8 @@ class Language:
     source_name: str
     compile_cmd: tuple[str, ...]  # 空ならコンパイルなし
     run_cmd: tuple[str, ...]
+    # エディタの赤波線用。文法だけを調べるコマンド（空なら構文チェックなし）
+    syntax_check_cmd: tuple[str, ...] = ()
 
 
 def _cpp() -> Language:
@@ -23,6 +25,10 @@ def _cpp() -> Language:
         source_name="main.cpp",
         compile_cmd=(config.CXX, *config.CXX_FLAGS, *include, "-o", "main", "main.cpp"),
         run_cmd=("./main",),
+        syntax_check_cmd=(
+            config.CXX, *config.CXX_FLAGS, *include,
+            "-fsyntax-only", "-fdiagnostics-plain-output", "-fmax-errors=20", "main.cpp",
+        ),
     )
 
 

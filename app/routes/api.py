@@ -1,0 +1,129 @@
+"""ブラウザの JavaScript から呼ぶ API: エディタの構文チェックとコードテスト。"""
+from __future__ import annotations
+
+import threading
+import time
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from .. import config
+from ..auth import current_user, is_admin
+from ..contest import can_view_problems, get_contest
+from ..db import SessionLocal
+from ..judge.codetest import run_tests, syntax_check
+from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
+from ..judge.scheduler import cpu_lock
+from ..judge.worker import natural_key
+from ..models import Problem
+
+router = APIRouter(prefix="/api")
+
+SYNTAX_CHECK_INTERVAL_SEC = 2.0  # 1 人あたりの構文チェックの最短間隔
+TEST_WAIT_SEC = 60  # コードテストが混雑時に順番を待つ最大時間
+MAX_STDIN_BYTES = 1024 * 1024
+
+_state_lock = threading.Lock()
+_last_syntax_check: dict[str, float] = {}
+_running_tests: set[str] = set()
+
+
+def _requester_key(request: Request) -> str | None:
+    """ログイン中のユーザー（または管理者）を表すキー。未ログインなら None。"""
+    with SessionLocal() as db:
+        user = current_user(request, db)
+        if user is not None:
+            return f"user:{user.id}"
+    return "admin" if is_admin(request) else None
+
+
+def _error(message: str, status_code: int = 400) -> JSONResponse:
+    return JSONResponse({"status": "error", "message": message}, status_code=status_code)
+
+
+class SyntaxCheckRequest(BaseModel):
+    language: str = DEFAULT_LANGUAGE
+    source: str
+
+
+@router.post("/syntax-check")
+def api_syntax_check(body: SyntaxCheckRequest, request: Request):
+    if not config.SYNTAX_CHECK_ENABLED:
+        return {"status": "disabled"}
+    key = _requester_key(request)
+    if key is None:
+        return _error("ログインしてください。", 401)
+    lang = LANGUAGES.get(body.language)
+    if lang is None or len(body.source.encode()) > config.MAX_SOURCE_BYTES:
+        return _error("言語またはソースコードが不正です。")
+    now = time.monotonic()
+    with _state_lock:
+        if now - _last_syntax_check.get(key, 0) < SYNTAX_CHECK_INTERVAL_SEC:
+            return {"status": "busy"}
+        _last_syntax_check[key] = now
+    # ジャッジ中など CPU が空いていなければ待たずに諦める（次の入力で再チェックされる）
+    with cpu_lock.low(timeout=0) as acquired:
+        if not acquired:
+            return {"status": "busy"}
+        diagnostics = syntax_check(lang, body.source)
+    return {"status": "ok", "diagnostics": [d.__dict__ for d in diagnostics]}
+
+
+class CodeTestRequest(BaseModel):
+    problem_id: int
+    language: str = DEFAULT_LANGUAGE
+    source: str
+    stdin: str | None = None  # None ならサンプルを全部試す
+
+
+@router.post("/test")
+def api_code_test(body: CodeTestRequest, request: Request):
+    key = _requester_key(request)
+    if key is None:
+        return _error("コードテストを使うにはログインしてください。", 401)
+    lang = LANGUAGES.get(body.language)
+    if lang is None:
+        return _error("言語が不正です。")
+    if not body.source.strip():
+        return _error("ソースコードが空です。")
+    if len(body.source.encode()) > config.MAX_SOURCE_BYTES:
+        return _error("ソースコードが大きすぎます。")
+
+    with SessionLocal() as db:
+        if not can_view_problems(get_contest(db), is_admin(request)):
+            return _error("コンテスト開始前です。", 403)
+        problem = db.get(Problem, body.problem_id)
+        if problem is None:
+            return _error("問題が見つかりません。", 404)
+        tl, ml = problem.time_limit_ms, problem.memory_limit_mb
+        if body.stdin is not None:
+            stdin = body.stdin.replace("\r\n", "\n").encode()
+            if len(stdin) > MAX_STDIN_BYTES:
+                return _error("入力が大きすぎます。")
+            cases = [("自由入力", stdin, None)]
+        else:
+            samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
+            if not samples:
+                return _error("この問題にはサンプルが登録されていません。")
+            cases = [(c.name, c.input_data, c.output_data) for c in samples]
+
+    with _state_lock:
+        if key in _running_tests:
+            return _error("前のコードテストが実行中です。終わるまで待ってください。", 429)
+        _running_tests.add(key)
+    try:
+        with cpu_lock.low(timeout=TEST_WAIT_SEC) as acquired:
+            if not acquired:
+                return {"status": "busy", "message": "ジャッジが混雑しています。少し待ってから試してください。"}
+            outcome = run_tests(lang, body.source.replace("\r\n", "\n"), tl, ml, cases)
+    finally:
+        with _state_lock:
+            _running_tests.discard(key)
+
+    return {
+        "status": "ok",
+        "compile_ok": outcome.compile_ok,
+        "compile_message": outcome.compile_message,
+        "results": [r.__dict__ for r in outcome.results],
+    }

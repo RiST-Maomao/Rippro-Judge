@@ -93,9 +93,28 @@ class Problem(Base):
     testcases: Mapped[list[Testcase]] = relationship(
         back_populates="problem", cascade="all, delete-orphan", passive_deletes=True
     )
+    assets: Mapped[list[ProblemAsset]] = relationship(
+        back_populates="problem", cascade="all, delete-orphan", passive_deletes=True,
+        order_by="ProblemAsset.name",
+    )
     submissions: Mapped[list[Submission]] = relationship(
         back_populates="problem", cascade="all, delete-orphan", passive_deletes=True
     )
+
+
+class ProblemAsset(Base):
+    """問題文に貼る画像。問題文の Markdown から ![説明](ファイル名) で参照する。"""
+
+    __tablename__ = "problem_asset"
+    __table_args__ = (UniqueConstraint("problem_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    problem_id: Mapped[int] = mapped_column(ForeignKey("problem.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+    problem: Mapped[Problem] = relationship(back_populates="assets")
 
 
 class Testcase(Base):
@@ -108,6 +127,8 @@ class Testcase(Base):
     # Render 無料プランは永続ディスクが無いので、テストケースも DB に保存する。
     input_data: Mapped[bytes] = mapped_column(LargeBinary)
     output_data: Mapped[bytes] = mapped_column(LargeBinary)
+    # サンプル（問題ページに入力例・出力例として表示し、コードテストで使う）。ジャッジでも実行される。
+    is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
 
     problem: Mapped[Problem] = relationship(back_populates="testcases")
 

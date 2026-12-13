@@ -1,7 +1,7 @@
 """参加者向けの画面: トップ・問題・提出・順位表。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,8 @@ from ..contest import can_submit, can_view_problems, get_contest, list_problems
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.worker import worker
-from ..models import AC, Problem, Submission
+from ..judge.worker import natural_key
+from ..models import AC, Problem, ProblemAsset, Submission
 from ..standings import compute_standings
 from ..web import flash, redirect, render
 
@@ -63,7 +64,25 @@ def problem_detail(problem_id: int, request: Request, db: Session = Depends(get_
     problem = db.get(Problem, problem_id)
     if problem is None:
         raise HTTPException(404)
-    return render(request, db, "problem.html", problem=problem)
+    samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
+    return render(request, db, "problem.html", problem=problem, samples=samples)
+
+
+@router.get("/problems/{problem_id}/assets/{name}")
+def problem_asset(problem_id: int, name: str, request: Request, db: Session = Depends(get_db)):
+    """問題文の画像。問題と同じく、コンテスト開始前は管理者にしか見えない。"""
+    if not can_view_problems(get_contest(db), is_admin(request)):
+        raise HTTPException(404)
+    asset = db.scalars(
+        select(ProblemAsset).where(ProblemAsset.problem_id == problem_id, ProblemAsset.name == name)
+    ).first()
+    if asset is None:
+        raise HTTPException(404)
+    return Response(
+        asset.data,
+        media_type=asset.content_type,
+        headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/submit")

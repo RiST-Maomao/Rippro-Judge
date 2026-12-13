@@ -1,4 +1,4 @@
-<form method="post" action="/submit" enctype="multipart/form-data" class="form">
+<form method="post" action="/submit" enctype="multipart/form-data" class="form" id="submit-form">
   {% if problems is defined %}
   <label>問題
     <select name="problem_id" required>
@@ -15,9 +15,25 @@
       {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}">{{ lang.label }}</option>{% endfor %}
     </select>
   </label>
-  <label>ソースコード
-    <textarea name="source" rows="18" spellcheck="false" class="code" placeholder="#include <bits/stdc++.h>&#10;using namespace std;&#10;&#10;int main() {&#10;    &#10;}">{{ source }}</textarea>
-  </label>
-  <label>またはファイルを選択 <input type="file" name="source_file" accept=".cpp,.cc,.cxx,.txt"></label>
-  <button class="btn" type="submit">提出する</button>
+  <div class="field">
+    <div class="field-head">
+      <span class="field-label">ソースコード</span>
+      <span id="syntax-status" class="muted small"></span>
+    </div>
+    <textarea name="source" rows="18" spellcheck="false" class="code" data-code-editor
+      placeholder="#include <bits/stdc++.h>&#10;using namespace std;&#10;&#10;int main() {&#10;    &#10;}">{{ source }}</textarea>
+  </div>
+  <label>またはファイルを読み込む <input type="file" name="source_file" accept=".cpp,.cc,.cxx,.txt" data-source-file></label>
+
+  <div class="actions-left">
+    <button class="btn" type="submit">提出する</button>
+    <button class="btn btn-ghost" type="button" data-run-samples>▶ サンプルを全部試す</button>
+    <button class="btn btn-ghost" type="button" data-toggle-custom>自由入力で実行</button>
+  </div>
+  <div class="custom-run" hidden>
+    <label>標準入力<textarea rows="5" class="code" data-custom-stdin spellcheck="false"></textarea></label>
+    <div><button class="btn btn-small" type="button" data-run-custom>▶ 実行</button></div>
+  </div>
+  <div class="test-results" aria-live="polite"></div>
+  <p class="muted small">「サンプルを全部試す」「自由入力で実行」は提出にはならず、順位表にも影響しません。</p>
 </form>

@@ -1,0 +1,119 @@
+"""コードテスト（サンプル一括実行・自由入力での実行）と、エディタ用の構文チェック。
+
+どちらも提出にはならず、順位表にも影響しない。
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .checker import outputs_match
+from .languages import Language
+from .sandbox import Workspace, compile_in, execute
+
+OUTPUT_DISPLAY_LIMIT = 64 * 1024
+SYNTAX_CHECK_TIMEOUT_SEC = 15
+
+
+@dataclass
+class TestCaseResult:
+    name: str
+    input: str
+    expected: str | None  # 自由入力のときは None
+    output: str
+    verdict: str  # AC / WA / RE / TLE / MLE（自由入力で正常終了したら OK）
+    time_ms: int
+    memory_kb: int
+
+
+@dataclass
+class TestOutcome:
+    compile_ok: bool
+    compile_message: str = ""
+    results: list[TestCaseResult] = field(default_factory=list)
+
+
+def _text(data: bytes) -> str:
+    s = data[:OUTPUT_DISPLAY_LIMIT].decode("utf-8", errors="replace")
+    return s + ("\n...(省略)" if len(data) > OUTPUT_DISPLAY_LIMIT else "")
+
+
+def run_tests(
+    lang: Language,
+    source: str,
+    time_limit_ms: int,
+    memory_limit_mb: int,
+    cases: list[tuple[str, bytes, bytes | None]],
+) -> TestOutcome:
+    """全ケースを実行して出力と判定を返す（ジャッジと違い途中で打ち切らない）。"""
+    with Workspace() as ws:
+        ws.write_source(lang.source_name, source)
+        message = ""
+        if lang.compile_cmd:
+            ok, message = compile_in(ws, lang.compile_cmd)
+            if not ok:
+                return TestOutcome(compile_ok=False, compile_message=message)
+        outcome = TestOutcome(compile_ok=True, compile_message=message)
+        for name, input_data, expected in cases:
+            res = execute(ws, lang.run_cmd, input_data, time_limit_ms, memory_limit_mb)
+            if res.status != "OK":
+                verdict = res.status
+            elif expected is None:
+                verdict = "OK"
+            else:
+                verdict = "AC" if outputs_match(res.output, expected) else "WA"
+            outcome.results.append(TestCaseResult(
+                name=name,
+                input=_text(input_data),
+                expected=_text(expected) if expected is not None else None,
+                output=_text(res.output),
+                verdict=verdict,
+                time_ms=res.time_ms,
+                memory_kb=res.memory_kb,
+            ))
+        return outcome
+
+
+_DIAG_RE = re.compile(r"^main\.cpp:(\d+):(\d+): (fatal error|error|warning|note): (.*)$")
+
+
+@dataclass
+class Diagnostic:
+    line: int
+    column: int
+    severity: str  # error / warning / note
+    message: str
+
+
+def syntax_check(lang: Language, source: str) -> list[Diagnostic]:
+    """コンパイラの構文チェックを実行し、エラー・警告の位置を返す。"""
+    if not lang.syntax_check_cmd:
+        return []
+    with Workspace() as ws:
+        ws.write_source(lang.source_name, source)
+        _, message = compile_in(ws, lang.syntax_check_cmd, timeout_sec=SYNTAX_CHECK_TIMEOUT_SEC)
+    lines = source.split("\n")
+    diagnostics = []
+    for line in message.splitlines():
+        if m := _DIAG_RE.match(line):
+            severity = "error" if "error" in m.group(3) else m.group(3)
+            d = Diagnostic(int(m.group(1)), int(m.group(2)), severity, m.group(4))
+            diagnostics.append(_move_to_previous_token(d, lines))
+    return diagnostics
+
+
+def _move_to_previous_token(d: Diagnostic, lines: list[str]) -> Diagnostic:
+    """「expected ';' before 'printf'」は次の行の先頭で報告されるので、
+    VS Code と同じく抜けている行（直前の空でない行）の末尾に位置を移す。"""
+    if not (d.message.startswith("expected ") and " before " in d.message):
+        return d
+    if not (1 <= d.line <= len(lines)):
+        return d
+    current = lines[d.line - 1]
+    if current[: d.column - 1].strip():  # 同じ行の途中なら移さない
+        return d
+    for no in range(d.line - 1, 0, -1):
+        prev = lines[no - 1].rstrip()
+        if prev.strip():
+            return Diagnostic(no, len(prev) + 1, d.severity, d.message)
+    return d

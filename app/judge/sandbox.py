@@ -205,8 +205,9 @@ class Workspace:
         self.cleanup()
 
 
-def compile_in(ws: Workspace, compile_cmd) -> tuple[bool, str]:
+def compile_in(ws: Workspace, compile_cmd, timeout_sec: float | None = None) -> tuple[bool, str]:
     """コンパイルして (成功したか, コンパイラのメッセージ) を返す。"""
+    timeout_sec = timeout_sec or config.COMPILE_TIMEOUT_SEC
     log_path = ws.io / "compile.log"
     with open(log_path, "wb") as log:
         res = run_limited(
@@ -216,15 +217,15 @@ def compile_in(ws: Workspace, compile_cmd) -> tuple[bool, str]:
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
-            cpu_limit_sec=config.COMPILE_TIMEOUT_SEC,
-            wall_limit_sec=config.COMPILE_TIMEOUT_SEC * 3,
+            cpu_limit_sec=timeout_sec,
+            wall_limit_sec=timeout_sec * 3,
             memory_mb=None,
         )
     message = log_path.read_bytes().decode("utf-8", errors="replace")
     message = message.replace(str(ws.build) + "/", "")
     if len(message) > COMPILE_MESSAGE_LIMIT:
         message = message[:COMPILE_MESSAGE_LIMIT] + "\n...(省略)"
-    if res.wall_timeout or (res.cpu_sec > config.COMPILE_TIMEOUT_SEC):
+    if res.wall_timeout or (res.cpu_sec > timeout_sec):
         return False, message + "\nコンパイルが時間内に終わりませんでした。"
     return res.exit_code == 0, message
 
