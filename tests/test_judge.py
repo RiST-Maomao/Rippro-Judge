@@ -147,3 +147,49 @@ def run_with(src, cases, spec=None):
     from app.judge.checker import JudgeSpec
 
     return judge_source(CPP, src, 2000, 256, cases, spec or JudgeSpec())
+
+
+# ---------- C++ 以外の言語（処理系が入っている環境でだけ実行する） ----------
+
+def _lang(key):
+    if key not in LANGUAGES:
+        pytest.skip(f"{key} の処理系が無い")
+    return LANGUAGES[key]
+
+
+@pytest.mark.parametrize("key,ac,ce", [
+    ("c", '#include <stdio.h>\nint main(void){long long a,b;scanf("%lld %lld",&a,&b);printf("%lld\\n",a+b);}', "int main( {"),
+    ("python", "a, b = map(int, input().split())\nprint(a + b)\n", "def f(:\n    pass\n"),
+    ("pypy", "a, b = map(int, input().split())\nprint(a + b)\n", "def f(:\n    pass\n"),
+    ("javascript", 'const [a,b]=require("fs").readFileSync(0,"utf8").trim().split(/\\s+/).map(Number);\nconsole.log(a+b);\n', "let x = ;\n"),
+    ("java", "import java.util.*;\npublic class Main{public static void main(String[] x){Scanner s=new Scanner(System.in);System.out.println(s.nextLong()+s.nextLong());}}", "public class Main {"),
+    ("rust", "use std::io::*;\nfn main(){let mut s=String::new();stdin().read_to_string(&mut s).unwrap();let v:Vec<i64>=s.split_whitespace().map(|x|x.parse().unwrap()).collect();println!(\"{}\",v[0]+v[1]);}", "fn main( {"),
+    ("go", "package main\nimport \"fmt\"\nfunc main(){var a,b int\nfmt.Scan(&a,&b)\nfmt.Println(a+b)}", "package main\nfunc main( {"),
+])
+def test_other_languages(key, ac, ce):
+    lang = _lang(key)
+    assert judge_source(lang, ac, 5000, 256, CASES).status == "AC"
+    assert judge_source(lang, ce, 5000, 256, CASES).status == "CE"
+
+
+@pytest.mark.parametrize("key,src", [
+    ("python", "a = [0] * (10**8)\nprint(len(a))\n"),
+    ("javascript", "const a=[];while(true){a.push(new Array(1e6).fill(1));}\n"),
+])
+def test_other_languages_mle(key, src):
+    assert judge_source(_lang(key), src, 5000, 256, CASES).status == "MLE"
+
+
+def test_python_and_javascript_deep_recursion():
+    py = "import sys\nsys.setrecursionlimit(10**6)\ndef f(n): return 0 if n == 0 else f(n-1) + 1\nprint(f(100000) * 0 + 3)\n"
+    assert judge_source(_lang("python"), py, 5000, 256, CASES[:1]).status == "AC"
+    js = "function f(n){return n===0?0:f(n-1)+1}\nconsole.log(f(100000)*0+3)\n"
+    assert judge_source(_lang("javascript"), js, 5000, 256, CASES[:1]).status == "AC"
+
+
+def test_python_syntax_check():
+    from app.judge.codetest import syntax_check
+
+    diags = syntax_check(_lang("python"), "x = 1\nif x = 2:\n    pass\n")
+    assert diags and diags[0].line == 2 and diags[0].severity == "error"
+    assert syntax_check(_lang("python"), "print(1)\n") == []

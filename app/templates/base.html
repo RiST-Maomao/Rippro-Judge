@@ -3,29 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{{ contest.name }}{% endblock %} - Rippro Judge</title>
+  <title>{% block title %}{{ contest.name if contest else "コンテスト一覧" }}{% endblock %} - Rippro Judge</title>
   <link rel="stylesheet" href="{{ static_url("style.css") }}">
   {% block head %}{% endblock %}
 </head>
 <body>
 <header class="topbar">
   <div class="wrap topbar-inner">
-    <a class="brand" href="/">{{ contest.name }}</a>
+    {% if contest %}
+    <a class="brand" href="/contests/{{ contest.id }}">{{ contest.name }}</a>
     <nav class="nav">
-      <a href="/">ホーム</a>
-      <a href="/problems">問題</a>
-      <a href="/submit">提出</a>
-      {% if team %}<a href="/submissions">チームの提出</a>{% endif %}
-      <a href="/standings">順位表</a>
+      <a href="/">コンテスト一覧</a>
+      <a href="/contests/{{ contest.id }}/problems">問題</a>
+      <a href="/contests/{{ contest.id }}/submit">提出</a>
+      {% if team %}<a href="/contests/{{ contest.id }}/submissions">チームの提出</a>{% endif %}
+      <a href="/contests/{{ contest.id }}/standings">順位表</a>
+      {% if is_admin %}<a class="nav-admin" href="/admin/contests/{{ contest.id }}">管理</a>{% endif %}
+    </nav>
+    {% else %}
+    <a class="brand" href="/">Rippro Judge</a>
+    <nav class="nav">
+      <a href="/">コンテスト一覧</a>
       {% if is_admin %}<a class="nav-admin" href="/admin">管理</a>{% endif %}
     </nav>
+    {% endif %}
     <div class="account">
       {% if user %}
         <span class="team-name">{{ user.name }}{% if team %} <small class="muted">（{{ team.name }}）</small>{% endif %}</span>
         <form method="post" action="/logout" class="inline"><button class="link">ログアウト</button></form>
       {% else %}
         <a href="/login">ログイン</a>
-        {% if contest.registration_open %}<a class="btn btn-small" href="/register">アカウント作成</a>{% endif %}
+        <a class="btn btn-small" href="/register">アカウント作成</a>
       {% endif %}
     </div>
   </div>

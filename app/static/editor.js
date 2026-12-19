@@ -9,6 +9,14 @@
   const resultsEl = form.querySelector(".test-results");
   const customBox = form.querySelector(".custom-run");
   const STORAGE_KEY = "rippro-source:" + location.pathname;
+  const LANG_KEY = "rippro-language";
+  const selectedOption = () => languageSelect.options[languageSelect.selectedIndex];
+  const sourceKey = () => STORAGE_KEY + ":" + languageSelect.value;
+  const templateOf = () => selectedOption()?.dataset.template || "";
+
+  // 前回使った言語を選んでおく
+  const lastLang = localStorage.getItem(LANG_KEY);
+  if (lastLang && [...languageSelect.options].some((o) => o.value === lastLang)) languageSelect.value = lastLang;
 
   // ---------- エディタ（Monaco が読み込めなければ textarea のまま使う） ----------
   let editor = null;
@@ -20,11 +28,11 @@
     return el ? Number(el.value) : 0;
   }
 
-  // 書きかけのコードをブラウザに残す（ページを移動しても消えないように）
+  // 書きかけのコードを言語ごとにブラウザに残す（ページを移動しても消えないように）
   if (!textarea.value) {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) textarea.value = saved;
+    textarea.value = localStorage.getItem(sourceKey()) || "";
   }
+  textarea.placeholder = templateOf();
 
   const MONACO_BASE = "https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min";
 
@@ -52,8 +60,8 @@
       textarea.insertAdjacentElement("afterend", holder);
       textarea.hidden = true;
       editor = monaco.editor.create(holder, {
-        value: textarea.value || textarea.placeholder,
-        language: "cpp",
+        value: textarea.value || templateOf(),
+        language: selectedOption()?.dataset.monaco || "cpp",
         theme: "vs",
         fontSize: 14,
         minimap: { enabled: false },
@@ -64,13 +72,30 @@
         renderWhitespace: "none",
       });
       editor.onDidChangeModelContent(() => {
-        localStorage.setItem(STORAGE_KEY, editor.getValue());
+        const value = editor.getValue();
+        if (value !== templateOf()) localStorage.setItem(sourceKey(), value);
         scheduleCheck();
       });
       scheduleCheck(0);
     }, () => { /* 読み込み失敗時は textarea のまま */ });
   }
-  textarea.addEventListener("input", () => localStorage.setItem(STORAGE_KEY, textarea.value));
+  textarea.addEventListener("input", () => localStorage.setItem(sourceKey(), textarea.value));
+
+  // 言語を切り替えたら、その言語で書きかけのコード（無ければひな形）に切り替える
+  languageSelect.addEventListener("change", () => {
+    localStorage.setItem(LANG_KEY, languageSelect.value);
+    const next = localStorage.getItem(sourceKey()) || templateOf();
+    if (editor) {
+      monaco.editor.setModelLanguage(editor.getModel(), selectedOption().dataset.monaco || "plaintext");
+      monaco.editor.setModelMarkers(editor.getModel(), "gcc", []);
+      editor.setValue(next);
+    } else {
+      textarea.value = localStorage.getItem(sourceKey()) || "";
+      textarea.placeholder = templateOf();
+    }
+    statusEl.textContent = "";
+    scheduleCheck(0);
+  });
 
   // ---------- 構文チェック（サーバーで g++ -fsyntax-only を実行して赤波線を引く） ----------
   let checkTimer = null;
@@ -79,6 +104,7 @@
 
   function scheduleCheck(delay = 1200) {
     if (checkDisabled || !editor) return;
+    if (!selectedOption()?.dataset.syntax) return; // この言語は構文チェックなし
     clearTimeout(checkTimer);
     checkTimer = setTimeout(runCheck, delay);
   }

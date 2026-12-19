@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ "問題の追加" if is_new else "問題の編集" }}{% endblock %}
 {% block content %}
-<p><a href="/admin">← 管理に戻る</a></p>
+<p><a href="/admin/contests/{{ contest.id }}">← {{ contest.name }} の管理に戻る</a></p>
 <h1>{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}</h1>
 {% if not is_new %}
 <nav class="subnav">
@@ -14,7 +14,7 @@
 {% endif %}
 
 <section class="card" id="statement-form">
-  <form method="post" action="{{ '/admin/problems/new' if is_new else '/admin/problems/' ~ problem.id }}" class="form grid2">
+  <form method="post" action="{{ '/admin/contests/%d/problems/new'|format(contest.id) if is_new else '/admin/problems/' ~ problem.id }}" class="form grid2">
     <label>問題記号（A, B, ... 並び順に使用）<input name="label" value="{{ problem.label }}" maxlength="16" required></label>
     <label>問題名<input name="title" value="{{ problem.title }}" maxlength="200" required></label>
     <label>点数<input type="number" name="points" value="{{ problem.points }}" min="0" required></label>

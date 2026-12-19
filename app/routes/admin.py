@@ -7,13 +7,15 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..auth import hash_password, is_admin, verify_admin_password
-from ..contest import get_contest, list_problems
+from ..contest import list_contests, list_problems
 from ..db import get_db
 from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, compile_checker
 from ..judge.scheduler import cpu_lock
 from ..judge.worker import natural_key, worker
 from ..assets import detect_image_type, sanitize_asset_name
-from ..models import WJ, Problem, ProblemAsset, Submission, SubmissionResult, Team, Testcase, User
+from ..models import (
+    WJ, Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
+)
 from ..testcase_upload import collect
 from ..timeutil import parse_jst_input
 from ..web import flash, redirect, render
@@ -52,54 +54,116 @@ def logout(request: Request):
     return redirect("/")
 
 
-# ---------- コンテスト設定 ----------
+# ---------- コンテスト ----------
 
 @router.get("")
 def dashboard(request: Request, db: Session = Depends(get_db)):
+    """コンテストの一覧と作成。"""
     if r := _guard(request):
         return r
+    contests = list_contests(db, admin=True)
+    team_counts = dict(db.execute(select(Team.contest_id, func.count()).group_by(Team.contest_id)).all())
+    problem_counts = dict(db.execute(select(Problem.contest_id, func.count()).group_by(Problem.contest_id)).all())
+    return render(
+        request, db, "admin/contests.html", contests=contests,
+        team_counts=team_counts, problem_counts=problem_counts,
+        user_count=db.scalar(select(func.count()).select_from(User)),
+    )
+
+
+@router.post("/contests/new")
+def create_contest(request: Request, name: str = Form(""), db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    name = name.strip()
+    if not name:
+        flash(request, "コンテスト名を入力してください。", "error")
+        return redirect("/admin")
+    contest = Contest(name=name[:200], registration_open=True, penalty_minutes=5, visible=False)
+    db.add(contest)
+    db.commit()
+    flash(request, f"コンテスト「{contest.name}」を作成しました（非公開）。時刻と問題を設定してから公開してください。", "success")
+    return redirect(f"/admin/contests/{contest.id}")
+
+
+def _get_contest(db: Session, contest_id: int) -> Contest:
+    contest = db.get(Contest, contest_id)
+    if contest is None:
+        raise HTTPException(404)
+    return contest
+
+
+@router.get("/contests/{contest_id}")
+def contest_dashboard(contest_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    contest = _get_contest(db, contest_id)
+    problems = list_problems(db, contest.id)
     case_counts = dict(
-        db.execute(select(Testcase.problem_id, func.count()).group_by(Testcase.problem_id)).all()
+        db.execute(
+            select(Testcase.problem_id, func.count())
+            .where(Testcase.problem_id.in_([p.id for p in problems]))
+            .group_by(Testcase.problem_id)
+        ).all()
     )
     return render(
-        request, db, "admin/dashboard.html",
-        problems=list_problems(db),
+        request, db, "admin/dashboard.html", contest=contest,
+        problems=problems,
         case_counts=case_counts,
-        team_count=db.scalar(select(func.count()).select_from(Team)),
-        user_count=db.scalar(select(func.count()).select_from(User)),
-        submission_count=db.scalar(select(func.count()).select_from(Submission)),
+        team_count=db.scalar(select(func.count()).select_from(Team).where(Team.contest_id == contest.id)),
+        submission_count=db.scalar(
+            select(func.count()).select_from(Submission).join(Problem).where(Problem.contest_id == contest.id)
+        ),
     )
 
 
-@router.post("/contest")
+@router.post("/contests/{contest_id}")
 def update_contest(
+    contest_id: int,
     request: Request,
     name: str = Form(""),
     start_at: str = Form(""),
     end_at: str = Form(""),
     registration_open: str | None = Form(None),
+    visible: str | None = Form(None),
     penalty_minutes: int = Form(5),
     db: Session = Depends(get_db),
 ):
     if r := _guard(request):
         return r
-    contest = get_contest(db)
+    contest = _get_contest(db, contest_id)
+    back = redirect(f"/admin/contests/{contest.id}")
     try:
         start = parse_jst_input(start_at)
         end = parse_jst_input(end_at)
     except ValueError:
         flash(request, "日時の形式が不正です。", "error")
-        return redirect("/admin")
+        return back
     if start and end and end <= start:
         flash(request, "終了時刻は開始時刻より後にしてください。", "error")
-        return redirect("/admin")
-    contest.name = name.strip() or contest.name
+        return back
+    contest.name = name.strip()[:200] or contest.name
     contest.start_at = start
     contest.end_at = end
     contest.registration_open = registration_open is not None
+    contest.visible = visible is not None
     contest.penalty_minutes = max(0, min(penalty_minutes, 1000))
     db.commit()
     flash(request, "コンテスト設定を保存しました。", "success")
+    return back
+
+
+@router.post("/contests/{contest_id}/delete")
+def delete_contest(contest_id: int, request: Request, confirm_name: str = Form(""), db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    contest = _get_contest(db, contest_id)
+    if confirm_name.strip() != contest.name:
+        flash(request, "確認のコンテスト名が一致しないため削除しませんでした。", "error")
+        return redirect(f"/admin/contests/{contest.id}")
+    db.delete(contest)  # 問題・テストケース・チーム・提出も削除される
+    db.commit()
+    flash(request, f"コンテスト「{contest.name}」を削除しました。", "success")
     return redirect("/admin")
 
 
@@ -151,19 +215,21 @@ def _check_checker_compiles(request: Request, problem: Problem) -> None:
     flash(request, "判定プログラムのコンパイルに成功しました。", "success")
 
 
-@router.get("/problems/new")
-def new_problem_form(request: Request, db: Session = Depends(get_db)):
+@router.get("/contests/{contest_id}/problems/new")
+def new_problem_form(contest_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
+    contest = _get_contest(db, contest_id)
     blank = Problem(
-        label="", title="", statement="", points=100, time_limit_ms=2000, memory_limit_mb=256,
-        judge_mode=EXACT, float_tolerance=1e-6, checker_source="",
+        contest_id=contest.id, label="", title="", statement="", points=100, time_limit_ms=2000,
+        memory_limit_mb=256, judge_mode=EXACT, float_tolerance=1e-6, checker_source="",
     )
-    return render(request, db, "admin/problem_form.html", problem=blank, is_new=True)
+    return render(request, db, "admin/problem_form.html", contest=contest, problem=blank, is_new=True)
 
 
-@router.post("/problems/new")
+@router.post("/contests/{contest_id}/problems/new")
 def create_problem(
+    contest_id: int,
     request: Request,
     label: str = Form(""),
     title: str = Form(""),
@@ -185,8 +251,9 @@ def create_problem(
         )
     except ValueError as e:
         flash(request, str(e), "error")
-        return redirect("/admin/problems/new")
-    problem = Problem(**values)
+        return redirect(f"/admin/contests/{contest_id}/problems/new")
+    contest = _get_contest(db, contest_id)
+    problem = Problem(contest_id=contest.id, **values)
     db.add(problem)
     db.commit()
     flash(request, f"問題 {problem.label} を作成しました。続けてテストケースを登録してください。", "success")
@@ -207,7 +274,9 @@ def edit_problem_form(problem_id: int, request: Request, db: Session = Depends(g
         return r
     problem = _get_problem(db, problem_id)
     cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
-    return render(request, db, "admin/problem_form.html", problem=problem, is_new=False, cases=cases)
+    return render(
+        request, db, "admin/problem_form.html", contest=problem.contest, problem=problem, is_new=False, cases=cases
+    )
 
 
 @router.post("/problems/{problem_id}")
@@ -254,10 +323,11 @@ def delete_problem(problem_id: int, request: Request, db: Session = Depends(get_
     if r := _guard(request):
         return r
     problem = _get_problem(db, problem_id)
+    contest_id = problem.contest_id
     db.delete(problem)
     db.commit()
     flash(request, "問題を削除しました（提出も削除されました）。", "success")
-    return redirect("/admin")
+    return redirect(f"/admin/contests/{contest_id}")
 
 
 # ---------- テストケース ----------
@@ -307,7 +377,7 @@ def view_testcase(problem_id: int, case_id: int, request: Request, db: Session =
         return text + ("\n...(省略)" if len(b) > PREVIEW_BYTES else "")
 
     return render(
-        request, db, "admin/testcase.html", case=case, problem=case.problem,
+        request, db, "admin/testcase.html", contest=case.problem.contest, case=case, problem=case.problem,
         input_preview=preview(case.input_data), output_preview=preview(case.output_data),
     )
 
@@ -453,15 +523,15 @@ def delete_asset(problem_id: int, asset_id: int, request: Request, db: Session =
     return redirect(f"/admin/problems/{problem_id}#assets")
 
 
-# ---------- チーム・アカウント ----------
+# ---------- チーム（コンテストごと）・アカウント（共通） ----------
 
-@router.get("/teams")
-def teams(request: Request, db: Session = Depends(get_db)):
+@router.get("/contests/{contest_id}/teams")
+def teams(contest_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
-    rows = db.scalars(select(Team).order_by(Team.id)).all()
-    users = db.scalars(select(User).order_by(User.id)).all()
-    return render(request, db, "admin/teams.html", teams=rows, users=users)
+    contest = _get_contest(db, contest_id)
+    rows = db.scalars(select(Team).where(Team.contest_id == contest.id).order_by(Team.id)).all()
+    return render(request, db, "admin/teams.html", contest=contest, teams=rows)
 
 
 @router.post("/teams/{team_id}/delete")
@@ -469,11 +539,39 @@ def delete_team(team_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
     team = db.get(Team, team_id)
-    if team is not None:
-        db.delete(team)  # メンバーは「チーム未所属」になる。提出は削除される
+    if team is None:
+        raise HTTPException(404)
+    contest_id = team.contest_id
+    db.delete(team)  # メンバーはこのコンテストで「チーム未所属」になる。提出は削除される
+    db.commit()
+    flash(request, f"チーム「{team.name}」を削除しました。", "success")
+    return redirect(f"/admin/contests/{contest_id}/teams")
+
+
+@router.post("/teams/{team_id}/members/{user_id}/remove")
+def remove_member(team_id: int, user_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    team = db.get(Team, team_id)
+    if team is None:
+        raise HTTPException(404)
+    member = db.scalars(
+        select(TeamMember).where(TeamMember.team_id == team_id, TeamMember.user_id == user_id)
+    ).first()
+    if member is not None:
+        name = member.user.name
+        db.delete(member)
         db.commit()
-        flash(request, f"チーム「{team.name}」を削除しました。", "success")
-    return redirect("/admin/teams")
+        flash(request, f"{name} をチーム「{team.name}」から外しました。", "success")
+    return redirect(f"/admin/contests/{team.contest_id}/teams")
+
+
+@router.get("/users")
+def users(request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    rows = db.scalars(select(User).order_by(User.id)).all()
+    return render(request, db, "admin/users.html", users=rows)
 
 
 @router.post("/users/{user_id}/password")
@@ -489,20 +587,7 @@ def reset_password(user_id: int, request: Request, password: str = Form(""), db:
         user.password_hash = hash_password(password)
         db.commit()
         flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。", "success")
-    return redirect("/admin/teams")
-
-
-@router.post("/users/{user_id}/remove_from_team")
-def remove_from_team(user_id: int, request: Request, db: Session = Depends(get_db)):
-    if r := _guard(request):
-        return r
-    user = db.get(User, user_id)
-    if user is not None and user.team is not None:
-        name = user.team.name
-        user.team = None
-        db.commit()
-        flash(request, f"{user.name} をチーム「{name}」から外しました。", "success")
-    return redirect("/admin/teams")
+    return redirect("/admin/users")
 
 
 @router.post("/users/{user_id}/delete")
@@ -511,22 +596,25 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
         return r
     user = db.get(User, user_id)
     if user is not None:
-        db.delete(user)  # 提出はチームのものとして残る
+        db.delete(user)  # 所属も消える。提出はチームのものとして残る
         db.commit()
         flash(request, f"アカウント {user.email} を削除しました。", "success")
-    return redirect("/admin/teams")
+    return redirect("/admin/users")
 
 
 # ---------- 提出 ----------
 
-@router.get("/submissions")
-def all_submissions(request: Request, db: Session = Depends(get_db)):
+@router.get("/contests/{contest_id}/submissions")
+def all_submissions(contest_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
-    subs = db.scalars(select(Submission).order_by(Submission.id.desc()).limit(500)).all()
+    contest = _get_contest(db, contest_id)
+    subs = db.scalars(
+        select(Submission).join(Problem).where(Problem.contest_id == contest.id)
+        .order_by(Submission.id.desc()).limit(500)
+    ).all()
     return render(
-        request, db, "submissions.html", submissions=subs, title="全ての提出", show_team=True,
-        problems=list_problems(db),
+        request, db, "submissions.html", contest=contest, submissions=subs, title="全ての提出", show_team=True,
     )
 
 

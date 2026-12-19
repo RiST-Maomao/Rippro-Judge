@@ -1,31 +1,34 @@
 {% extends "base.html" %}
-{% block title %}管理{% endblock %}
+{% block title %}{{ contest.name }} の管理{% endblock %}
 {% block content %}
-<h1>管理</h1>
+<p><a href="/admin">← コンテスト一覧に戻る</a></p>
+<h1>{{ contest.name }} の管理</h1>
 <nav class="subnav">
-  <a href="/admin">コンテスト・問題</a>
-  <a href="/admin/teams">チーム（{{ team_count }}）・アカウント（{{ user_count }}）</a>
-  <a href="/admin/submissions">全ての提出（{{ submission_count }}）</a>
+  <a href="/admin/contests/{{ contest.id }}">設定・問題</a>
+  <a href="/admin/contests/{{ contest.id }}/teams">チーム（{{ team_count }}）</a>
+  <a href="/admin/contests/{{ contest.id }}/submissions">全ての提出（{{ submission_count }}）</a>
+  <a href="/contests/{{ contest.id }}">参加者画面 →</a>
 </nav>
 
 <section class="card">
   <h2>コンテスト設定</h2>
-  <form method="post" action="/admin/contest" class="form grid2">
+  <form method="post" action="/admin/contests/{{ contest.id }}" class="form grid2">
     <label class="span2">コンテスト名<input name="name" value="{{ contest.name }}" required></label>
     <label>開始時刻（JST）<input type="datetime-local" name="start_at" value="{{ contest.start_at|input_dt }}"></label>
     <label>終了時刻（JST・空欄なら終了なし）<input type="datetime-local" name="end_at" value="{{ contest.end_at|input_dt }}"></label>
     <label>ペナルティ（誤答 1 回あたりの分数）<input type="number" name="penalty_minutes" value="{{ contest.penalty_minutes }}" min="0" max="1000" required></label>
-    <label class="check"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> アカウント作成・チーム作成/参加を受け付ける</label>
+    <label class="check"><input type="checkbox" name="visible" {{ 'checked' if contest.visible }}> 参加者に公開する（コンテスト一覧に表示）</label>
+    <label class="check"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> チームの作成・参加を受け付ける</label>
     <div class="span2"><button class="btn" type="submit">保存</button>
       <span class="muted">現在: {{ PHASE_LABELS[phase] }}</span></div>
   </form>
-  <p class="muted small">開始前は参加者に問題が公開されません。管理者は開始前でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
+  <p class="muted small">開始前は参加者に問題が公開されません。非公開のコンテストは参加者には見えません。管理者は開始前や非公開でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
 </section>
 
 <section class="card">
   <div class="card-head">
     <h2>問題</h2>
-    <a class="btn btn-small" href="/admin/problems/new">問題を追加</a>
+    <a class="btn btn-small" href="/admin/contests/{{ contest.id }}/problems/new">問題を追加</a>
   </div>
   {% if problems %}
   <table class="table">
@@ -46,5 +49,14 @@
   {% else %}
   <p class="muted">問題がまだありません。</p>
   {% endif %}
+</section>
+
+<section class="card">
+  <h2>コンテストの削除</h2>
+  <form method="post" action="/admin/contests/{{ contest.id }}/delete" class="form inline-form"
+        onsubmit="return confirm('コンテスト「{{ contest.name }}」の問題・チーム・提出を全て削除します。元に戻せません。よろしいですか？')">
+    <input name="confirm_name" placeholder="確認のためコンテスト名を入力" required>
+    <button class="btn btn-small btn-ghost danger" type="submit">削除する</button>
+  </form>
 </section>
 {% endblock %}

@@ -8,7 +8,7 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from . import config
-from .models import Team, User
+from .models import User
 
 _N, _R, _P = 2**14, 8, 1
 
@@ -44,12 +44,6 @@ def current_user(request: Request, db: Session) -> User | None:
     if user is None:
         request.session.pop("user_id", None)
     return user
-
-
-def current_team(request: Request, db: Session) -> Team | None:
-    """ログイン中のユーザーが所属するチーム。"""
-    user = current_user(request, db)
-    return user.team if user is not None else None
 
 
 def is_admin(request: Request) -> bool:

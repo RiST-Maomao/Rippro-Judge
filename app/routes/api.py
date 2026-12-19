@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from .. import config
 from ..auth import current_user, is_admin
-from ..contest import can_view_problems, get_contest
+from ..contest import can_view_problems
 from ..db import SessionLocal
 from ..judge.checker import JudgeSpec
 from ..judge.codetest import run_tests, syntax_check
@@ -92,11 +92,11 @@ def api_code_test(body: CodeTestRequest, request: Request):
         return _error("ソースコードが大きすぎます。")
 
     with SessionLocal() as db:
-        if not can_view_problems(get_contest(db), is_admin(request)):
-            return _error("コンテスト開始前です。", 403)
         problem = db.get(Problem, body.problem_id)
         if problem is None:
             return _error("問題が見つかりません。", 404)
+        if not can_view_problems(problem.contest, is_admin(request)):
+            return _error("コンテスト開始前です。", 403)
         tl, ml = problem.time_limit_ms, problem.memory_limit_mb
         spec = JudgeSpec.of(problem)
         if body.stdin is not None:

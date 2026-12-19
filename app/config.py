@@ -49,6 +49,9 @@ CXX = _env("CXX", "g++")
 # Dockerfile のプリコンパイル済みヘッダ生成と同じフラグである必要がある。
 CXX_FLAGS = _env("CXX_FLAGS", "-std=gnu++23 -O2 -DONLINE_JUDGE").split()
 CPP_LABEL = _env("CPP_LABEL", "C++ (GCC)")
+CC = _env("CC", "gcc")
+# 使える言語をカンマ区切りで限定する（例: "cpp,python"）。空なら入っている処理系すべて。
+ENABLED_LANGUAGES = {s.strip() for s in _env("ENABLED_LANGUAGES").split(",") if s.strip()}
 # bits/stdc++.h のプリコンパイル済みヘッダを置いたディレクトリ（-I で渡す）。
 PCH_INCLUDE_DIR = _env("PCH_INCLUDE_DIR")
 # 特別ジャッジで #include "testlib.h" できるようにするディレクトリ（Docker では /opt/testlib）

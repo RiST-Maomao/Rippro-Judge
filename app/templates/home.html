@@ -13,10 +13,11 @@
     <p class="countdown">終了まで <strong id="countdown" data-target="{{ contest.end_at.isoformat() }}Z">--:--:--</strong></p>
   {% endif %}
   <div class="actions">
-    {% if phase in ("running", "ended") or is_admin %}<a class="btn" href="/problems">コンテスト画面へ</a>{% endif %}
-    <a class="btn btn-ghost" href="/standings">順位表</a>
-    {% if not user and contest.registration_open %}<a class="btn btn-ghost" href="/register">アカウント作成</a>{% endif %}
+    {% if phase in ("running", "ended") or is_admin %}<a class="btn" href="/contests/{{ contest.id }}/problems">コンテスト画面へ</a>{% endif %}
+    <a class="btn btn-ghost" href="/contests/{{ contest.id }}/standings">順位表</a>
+    {% if not user %}<a class="btn btn-ghost" href="/register">アカウント作成</a>{% endif %}
   </div>
+  {% if not contest.visible %}<p class="flash flash-warn">このコンテストは非公開です（管理者にだけ表示されています）。</p>{% endif %}
 </section>
 
 {% if user %}
@@ -30,19 +31,19 @@
         <span class="muted small">チームメンバーにだけ伝えてください</span></td></tr>
     </table>
     {% if phase in ("unset", "before") %}
-    <form method="post" action="/team/leave" class="inline" onsubmit="return confirm('チームを抜けますか？')">
+    <form method="post" action="/contests/{{ contest.id }}/team/leave" class="inline" onsubmit="return confirm('チームを抜けますか？')">
       <button class="btn btn-small btn-ghost">チームを抜ける</button>
     </form>
     {% endif %}
   {% elif contest.registration_open %}
-    <p>提出するにはチームに所属する必要があります。チームを作成するか、メンバーから招待コードを聞いて参加してください。</p>
+    <p>このコンテストで提出するにはチームに所属する必要があります。チームを作成するか、メンバーから招待コードを聞いて参加してください（1 人でも参加できます）。</p>
     <div class="grid2">
-      <form method="post" action="/team/create" class="form card-inner">
+      <form method="post" action="/contests/{{ contest.id }}/team/create" class="form card-inner">
         <h3>チームを作成</h3>
         <label>チーム名（順位表に表示されます）<input name="team_name" maxlength="32" required></label>
         <button class="btn" type="submit">作成する</button>
       </form>
-      <form method="post" action="/team/join" class="form card-inner">
+      <form method="post" action="/contests/{{ contest.id }}/team/join" class="form card-inner">
         <h3>チームに参加</h3>
         <label>招待コード<input name="join_code" maxlength="16" required placeholder="例: ABCD2345" autocomplete="off"></label>
         <button class="btn" type="submit">参加する</button>
@@ -57,7 +58,8 @@
 <section class="card">
   <h2>ルール</h2>
   <ul>
-    <li>言語: {% for lang in LANGUAGES.values() %}{{ lang.label }}{% if not loop.last %}, {% endif %}{% endfor %}</li>
+    <li>言語: {% for lang in LANGUAGES.values() %}{{ lang.label }}{% if not loop.last %}, {% endif %}{% endfor %}
+      {% if "java" in LANGUAGES %}（Java はクラス名を <code>Main</code> に）{% endif %}</li>
     <li>各問題で最初に AC（正解）すると、その問題の点数が加算されます。</li>
     <li>順位は「合計点が高い順」、同点なら「タイムが短い順」です。</li>
     <li>タイム = 最後に AC した時刻（開始からの経過時間）＋ ペナルティ {{ contest.penalty_minutes }} 分 × AC した問題での誤答数</li>

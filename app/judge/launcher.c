@@ -6,8 +6,10 @@
  * 実行し、その子プロセスの使用量を正確に測る。
  *
  * 使い方:
- *   launcher CPU秒 仮想メモリ上限 出力サイズ上限 スタック上限 UID GID プロセス数上限 結果ファイル コマンド...
+ *   launcher CPU秒 仮想メモリ上限 データ上限 出力サイズ上限 スタック上限 UID GID プロセス数上限 結果ファイル コマンド...
  *   （上限やUID/GIDに -1 を渡すと設定しない）
+ *   データ上限(RLIMIT_DATA)は実際に書き込み可能にしたメモリだけを数える。Java / Node.js / Go のように
+ *   起動時に大きな仮想メモリを予約する処理系は仮想メモリ上限だと起動できないため、こちらを使う。
  * 結果ファイルには「終了コード シグナル番号 user時間(us) sys時間(us) 最大常駐メモリ(KB)」を書く。
  */
 #define _GNU_SOURCE
@@ -31,14 +33,14 @@ static void set_limit(int resource, long long soft, long long hard, int required
 }
 
 int main(int argc, char **argv) {
-    if (argc < 10) {
-        fprintf(stderr, "usage: launcher CPU AS FSIZE STACK UID GID NPROC RESULT CMD...\n");
+    if (argc < 11) {
+        fprintf(stderr, "usage: launcher CPU AS DATA FSIZE STACK UID GID NPROC RESULT CMD...\n");
         return 2;
     }
-    long long cpu = atoll(argv[1]), as = atoll(argv[2]), fsize = atoll(argv[3]);
-    long long stack = atoll(argv[4]), nproc = atoll(argv[7]);
-    int uid = atoi(argv[5]), gid = atoi(argv[6]);
-    const char *result_path = argv[8];
+    long long cpu = atoll(argv[1]), as = atoll(argv[2]), data = atoll(argv[3]);
+    long long fsize = atoll(argv[4]), stack = atoll(argv[5]), nproc = atoll(argv[8]);
+    int uid = atoi(argv[6]), gid = atoi(argv[7]);
+    const char *result_path = argv[9];
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -50,6 +52,7 @@ int main(int argc, char **argv) {
         set_limit(RLIMIT_FSIZE, fsize, fsize, 1);
         set_limit(RLIMIT_CPU, cpu, cpu + 1, 1);
         set_limit(RLIMIT_AS, as, as, 1);
+        set_limit(RLIMIT_DATA, data, data, 1);
         set_limit(RLIMIT_STACK, stack, stack, 0); /* 深い再帰用。失敗しても続行 */
         if (gid >= 0 && (setgroups(0, NULL) != 0 || setgid((gid_t)gid) != 0)) {
             perror("setgid");
@@ -62,7 +65,7 @@ int main(int argc, char **argv) {
             }
             set_limit(RLIMIT_NPROC, nproc, nproc, 1);
         }
-        execvp(argv[9], argv + 9);
+        execvp(argv[10], argv + 10);
         perror("exec");
         _exit(127);
     }

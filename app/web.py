@@ -9,7 +9,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from .auth import current_user, is_admin
-from .contest import PHASE_LABELS, contest_phase, get_contest
+from .contest import PHASE_LABELS, contest_phase, team_of
 from .judge.checker import JUDGE_MODES
 from .judge.languages import LANGUAGES
 from .models import PENDING_STATUSES
@@ -23,6 +23,7 @@ templates.env.filters["input_dt"] = to_input_value
 templates.env.filters["statement"] = render_statement
 templates.env.globals["PENDING_STATUSES"] = PENDING_STATUSES
 templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
+templates.env.globals["phase_of"] = contest_phase
 templates.env.globals["LANGUAGES"] = LANGUAGES
 templates.env.globals["JUDGE_MODES"] = JUDGE_MODES
 
@@ -72,14 +73,14 @@ def redirect(url: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=303)
 
 
-def render(request: Request, db: Session, template: str, status_code: int = 200, **ctx):
-    contest = get_contest(db)
+def render(request: Request, db: Session, template: str, status_code: int = 200, *, contest=None, **ctx):
+    """テンプレートを描画する。contest を渡すと、そのコンテストのナビゲーションとチームを表示する。"""
     user = current_user(request, db)
     base = {
         "contest": contest,
-        "phase": contest_phase(contest),
+        "phase": contest_phase(contest) if contest is not None else None,
         "user": user,
-        "team": user.team if user is not None else None,
+        "team": team_of(db, user, contest.id) if contest is not None else None,
         "is_admin": is_admin(request),
         "flashes": request.session.pop("flash", []),
         "now": utcnow(),

@@ -71,13 +71,13 @@ def judge_source(
         ws.write_source(lang.source_name, source)
         message = ""
         if lang.compile_cmd:
-            ok, message = compile_in(ws, lang.compile_cmd)
+            ok, message = compile_in(ws, lang.compile_cmd, env=lang.env)
             if not ok:
                 return JudgeOutcome(status=CE, compile_message=message)
 
         outcome = JudgeOutcome(status=AC, compile_message=message, time_ms=0, memory_kb=0)
         for name, input_data, expected in testcases:
-            res = execute(ws, lang.run_cmd, input_data, time_limit_ms, memory_limit_mb)
+            res = execute(ws, lang, input_data, time_limit_ms, memory_limit_mb)
             if res.status == "OK":
                 try:
                     status = AC if judge.accepts(ws, input_data, res.output, expected) else WA

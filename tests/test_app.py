@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.main import app
-from app.models import AC, CE, WA, Contest, Problem, Submission, Team, Testcase, User
+from app.models import AC, CE, WA, Contest, Problem, Submission, Team, TeamMember, Testcase
 from app.timeutil import to_input_value, utcnow
 
 
@@ -26,31 +26,48 @@ def user_client(email, name, password="pass1234"):
     return c
 
 
-def create_team(client, team_name) -> str:
-    r = client.post("/team/create", data={"team_name": team_name})
+def new_contest(admin, name, start_minutes=-10, visible=True, penalty=5) -> int:
+    """コンテストを作成し、開始時刻（現在からの分）を設定して id を返す。"""
+    r = admin.post("/admin/contests/new", data={"name": name})
+    assert f"コンテスト「{name}」を作成しました" in r.text
+    cid = int(str(r.url).rstrip("/").rsplit("/", 1)[1])
+    set_contest(admin, cid, name, utcnow() + timedelta(minutes=start_minutes), visible=visible, penalty=penalty)
+    return cid
+
+
+def set_contest(admin, cid, name, start, visible=True, penalty=5):
+    data = {"name": name, "start_at": to_input_value(start), "end_at": "",
+            "registration_open": "on", "penalty_minutes": str(penalty)}
+    if visible:
+        data["visible"] = "on"
+    r = admin.post(f"/admin/contests/{cid}", data=data)
+    assert "保存しました" in r.text
+
+
+def new_problem(admin, cid, label, title="問題", **extra) -> int:
+    data = {"label": label, "title": title, "statement": "", "points": "100",
+            "time_limit_ms": "2000", "memory_limit_mb": "256", **extra}
+    r = admin.post(f"/admin/contests/{cid}/problems/new", data=data)
+    assert r.status_code == 200 and title in r.text
+    with SessionLocal() as db:
+        return db.scalars(select(Problem.id).where(Problem.contest_id == cid, Problem.label == label)).one()
+
+
+def create_team(client, cid, team_name) -> str:
+    r = client.post(f"/contests/{cid}/team/create", data={"team_name": team_name})
     assert f"チーム「{team_name}」を作成しました" in r.text
     with SessionLocal() as db:
-        return db.scalars(select(Team.join_code).where(Team.name == team_name)).one()
+        return db.scalars(select(Team.join_code).where(Team.contest_id == cid, Team.name == team_name)).one()
+
+
+def submit(client, pid, source="int main(){}", language="cpp"):
+    return client.post("/submit", data={"problem_id": str(pid), "language": language, "source": source})
 
 
 def test_full_flow(admin):
-    # コンテスト時間を設定（10 分前に開始、ペナルティ 5 分）
-    start = utcnow() - timedelta(minutes=10)
-    r = admin.post("/admin/contest", data={
-        "name": "新歓コンテスト", "start_at": to_input_value(start), "end_at": "",
-        "registration_open": "on", "penalty_minutes": "5",
-    })
-    assert "保存しました" in r.text
-
-    # 問題とテストケース
-    r = admin.post("/admin/problems/new", data={
-        "label": "A", "title": "足し算", "statement": "$A+B$ を出力せよ", "points": "100",
-        "time_limit_ms": "2000", "memory_limit_mb": "256",
-    })
-    assert r.status_code == 200 and "足し算" in r.text
-    with SessionLocal() as db:
-        problem = db.scalars(select(Problem).where(Problem.label == "A")).one()
-    r = admin.post(f"/admin/problems/{problem.id}/testcases", files=[
+    cid = new_contest(admin, "新歓コンテスト")
+    pid = new_problem(admin, cid, "A", "足し算", statement="$A+B$ を出力せよ")
+    r = admin.post(f"/admin/problems/{pid}/testcases", files=[
         ("files", ("input1.txt", b"1 2\n")), ("files", ("output1.txt", b"3\n")),
     ])
     assert "1 個のテストケースを登録しました" in r.text
@@ -68,34 +85,34 @@ def test_full_flow(admin):
     c = TestClient(app)
     assert c.post("/login", data={"email": "Alice@Example.com", "password": "pass1234"}).status_code == 200
 
+    # コンテスト一覧に表示される
+    assert "新歓コンテスト" in alice.get("/").text
+
     # チーム未所属では提出できない
-    r = alice.post("/submit", data={"problem_id": str(problem.id), "language": "cpp", "source": "int main(){}"})
-    assert "チームを作成するか" in r.text
+    assert "チームを作成するか" in submit(alice, pid).text
 
     # チーム作成と、招待コードでの参加
-    code_a = create_team(alice, "チームA")
-    r = bob.post("/team/join", data={"join_code": code_a.lower()})  # 小文字でも参加できる
+    code_a = create_team(alice, cid, "チームA")
+    r = bob.post(f"/contests/{cid}/team/join", data={"join_code": code_a.lower()})  # 小文字でも参加できる
     assert "チーム「チームA」に参加しました" in r.text
-    assert "Alice、Bob" in bob.get("/").text
-    r = carol.post("/team/join", data={"join_code": "WRONGCODE"})
+    assert "Alice、Bob" in bob.get(f"/contests/{cid}").text
+    r = carol.post(f"/contests/{cid}/team/join", data={"join_code": "WRONGCODE"})
     assert "招待コードが正しくありません" in r.text
-    create_team(carol, "チームB")
-    r = carol.post("/team/create", data={"team_name": "チームC"})
+    create_team(carol, cid, "チームB")
+    r = carol.post(f"/contests/{cid}/team/create", data={"team_name": "チームC"})
     assert "既にチームに所属しています" in r.text
     # 開始後は抜けられない
-    r = bob.post("/team/leave")
-    assert "抜けられません" in r.text
+    assert "抜けられません" in bob.post(f"/contests/{cid}/team/leave").text
 
     # 提出（提出者が記録される）
     for client in (alice, bob, carol, carol, carol):
-        r = client.post("/submit", data={"problem_id": str(problem.id), "language": "cpp", "source": "int main(){}"})
+        r = submit(client, pid)
         assert r.status_code == 200 and "提出 #" in r.text
-    r = alice.post("/submit", data={"problem_id": str(problem.id), "language": "cpp", "source": "  "})
-    assert r.status_code == 400  # 空の提出は拒否
+    assert submit(alice, pid, source="  ").status_code == 400  # 空の提出は拒否
 
     with SessionLocal() as db:
-        start = db.scalars(select(Contest)).first().start_at  # 分単位に丸められている
-        subs = db.scalars(select(Submission).order_by(Submission.id)).all()
+        start = db.get(Contest, cid).start_at  # 分単位に丸められている
+        subs = db.scalars(select(Submission).where(Submission.problem_id == pid).order_by(Submission.id)).all()
         assert len(subs) == 5
         assert subs[1].user.name == "Bob" and subs[1].team.name == "チームA"
         # チームA: 2 分 WA → 4 分 AC（ペナルティ 1 回 = 4:00 + 5:00 = 9:00）
@@ -105,51 +122,102 @@ def test_full_flow(admin):
             sub.status = status
             sub.submitted_at = start + timedelta(minutes=minute)
         db.commit()
-        carol_sub_id = subs[2].id
+        carol_sub_id, alice_sub_id = subs[2].id, subs[0].id
 
     # 他チームの提出は見られない / 同じチームの提出は見られる
     assert alice.get(f"/submissions/{carol_sub_id}").status_code == 404
     assert admin.get(f"/submissions/{carol_sub_id}").status_code == 200
-    assert "提出者: Alice" in bob.get(f"/submissions/{subs[0].id}").text
+    assert "提出者: Alice" in bob.get(f"/submissions/{alice_sub_id}").text
 
     # 順位表: B (3:00) が A (4:00 + ペナルティ 5 分 = 9:00) より上
-    html = alice.get("/standings").text.split("<tbody>", 1)[1]
+    html = alice.get(f"/contests/{cid}/standings").text.split("<tbody>", 1)[1]
     assert html.index("チームB") < html.index("チームA")
     assert "09:00" in html and "03:00" in html
 
     # ペナルティ 0 分なら A (4:00) と B (3:00) のまま
-    admin.post("/admin/contest", data={
-        "name": "新歓コンテスト", "start_at": to_input_value(start), "end_at": "",
-        "registration_open": "on", "penalty_minutes": "0",
-    })
-    html = alice.get("/standings").text.split("<tbody>", 1)[1]
+    set_contest(admin, cid, "新歓コンテスト", start, penalty=0)
+    html = alice.get(f"/contests/{cid}/standings").text.split("<tbody>", 1)[1]
     assert "04:00" in html
 
     # 管理画面の各ページが表示できる
-    for path in ("/admin", "/admin/teams", "/admin/submissions", f"/admin/problems/{problem.id}"):
-        assert admin.get(path).status_code == 200
-    assert "alice@example.com" in admin.get("/admin/teams").text
+    for path in ("/admin", f"/admin/contests/{cid}", f"/admin/contests/{cid}/teams",
+                 f"/admin/contests/{cid}/submissions", f"/admin/problems/{pid}", "/admin/users"):
+        assert admin.get(path).status_code == 200, path
+    assert "alice@example.com" in admin.get(f"/admin/contests/{cid}/teams").text
+    assert "alice@example.com" in admin.get("/admin/users").text
 
 
 def test_problems_hidden_before_start(admin):
-    with SessionLocal() as db:
-        contest = db.scalars(select(Contest)).first()
-        contest.start_at = utcnow() + timedelta(hours=1)
-        db.commit()
+    cid = new_contest(admin, "開始前のコンテスト", start_minutes=60)
+    pid = new_problem(admin, cid, "A")
     dave = user_client("dave@example.com", "Dave")
-    create_team(dave, "チームD")
-    r = dave.get("/problems")
-    assert "開始後に公開" in r.text
-    r = dave.post("/submit", data={"problem_id": "1", "language": "cpp", "source": "int main(){}"})
-    assert "提出できません" in r.text
-    assert admin.get("/problems").status_code == 200  # 管理者は見られる
+    create_team(dave, cid, "チームD")
+    assert "開始後に公開" in dave.get(f"/contests/{cid}/problems").text
+    assert "開始後に公開" in dave.get(f"/problems/{pid}").text
+    assert "提出できません" in submit(dave, pid).text
+    assert admin.get(f"/contests/{cid}/problems").status_code == 200  # 管理者は見られる
 
     # 開始前ならチームを抜けられ、誰もいなくなったチームは削除される
-    r = dave.post("/team/leave")
-    assert "チームを抜けました" in r.text
+    assert "チームを抜けました" in dave.post(f"/contests/{cid}/team/leave").text
     with SessionLocal() as db:
         assert db.scalars(select(Team).where(Team.name == "チームD")).first() is None
-        assert db.scalars(select(User).where(User.email == "dave@example.com")).one().team_id is None
+        assert db.scalars(select(TeamMember).where(TeamMember.contest_id == cid)).first() is None
+
+
+def test_two_contests_at_once(admin):
+    """2 つのコンテストを同時に開催し、チーム・問題・順位表が混ざらないこと。"""
+    c1 = new_contest(admin, "新歓コンテスト 1 日目")
+    c2 = new_contest(admin, "部内コンテスト")
+    p1 = new_problem(admin, c1, "A", "一日目の問題")
+    p2 = new_problem(admin, c2, "A", "部内の問題")
+    frank = user_client("frank@example.com", "Frank")
+    grace = user_client("grace@example.com", "Grace")
+
+    # 同じ人がコンテストごとに別のチームに入れる。チーム名はコンテストが違えば同じでもよい
+    code1 = create_team(frank, c1, "えんじ")
+    create_team(frank, c2, "えんじ")
+    # 別のコンテストの招待コードでは参加できない
+    assert "招待コードが正しくありません" in grace.post(f"/contests/{c2}/team/join", data={"join_code": code1}).text
+    assert "参加しました" in grace.post(f"/contests/{c1}/team/join", data={"join_code": code1}).text
+    # grace は c2 のチームに入っていないので c2 には提出できない
+    assert "チームを作成するか" in submit(grace, p2).text
+
+    assert submit(frank, p1).status_code == 200 and submit(frank, p2).status_code == 200
+    with SessionLocal() as db:
+        teams = {t.contest_id: t.id for t in db.scalars(select(Team).where(Team.name == "えんじ"))}
+        subs = db.scalars(select(Submission).where(Submission.problem_id.in_([p1, p2]))).all()
+        assert {s.problem_id: s.team_id for s in subs} == {p1: teams[c1], p2: teams[c2]}
+
+    # 問題一覧・順位表はコンテストごと
+    assert "一日目の問題" in frank.get(f"/contests/{c1}/problems").text
+    assert "部内の問題" not in frank.get(f"/contests/{c1}/problems").text
+    s1 = frank.get(f"/contests/{c1}/standings").text.split("<tbody>", 1)[1]
+    assert s1.count("えんじ") == 1 and "部内" not in s1
+
+    # 公開中のコンテストが複数あると、旧 URL はコンテスト一覧へ
+    r = frank.get("/standings", follow_redirects=False)
+    assert r.headers["location"] == "/"
+
+
+def test_hidden_contest(admin):
+    cid = new_contest(admin, "準備中のコンテスト", visible=False)
+    pid = new_problem(admin, cid, "A", "準備中の問題")
+    henry = user_client("henry@example.com", "Henry")
+    assert "準備中のコンテスト" not in henry.get("/").text
+    assert henry.get(f"/contests/{cid}").status_code == 404
+    assert henry.get(f"/problems/{pid}").status_code == 404
+    assert henry.post(f"/contests/{cid}/team/create", data={"team_name": "x"}).status_code == 404
+    # 管理者には見える（動作確認できる）
+    assert "準備中のコンテスト" in admin.get("/").text
+    assert "非公開" in admin.get(f"/contests/{cid}").text
+
+    # 削除は確認のコンテスト名が一致したときだけ
+    r = admin.post(f"/admin/contests/{cid}/delete", data={"confirm_name": "違う名前"})
+    assert "一致しない" in r.text
+    r = admin.post(f"/admin/contests/{cid}/delete", data={"confirm_name": "準備中のコンテスト"})
+    assert "削除しました" in r.text
+    with SessionLocal() as db:
+        assert db.get(Contest, cid) is None and db.get(Problem, pid) is None
 
 
 def test_admin_pages_require_login():
@@ -170,16 +238,8 @@ PNG_1PX = bytes.fromhex(
 
 
 def test_samples_and_images(admin):
-    admin.post("/admin/contest", data={
-        "name": "c", "start_at": to_input_value(utcnow() - timedelta(minutes=1)), "end_at": "",
-        "registration_open": "on", "penalty_minutes": "5",
-    })
-    admin.post("/admin/problems/new", data={
-        "label": "S", "title": "図のある問題", "statement": "下の図を見よ。\n\n![図1](fig.png)", "points": "100",
-        "time_limit_ms": "2000", "memory_limit_mb": "256",
-    })
-    with SessionLocal() as db:
-        pid = db.scalars(select(Problem.id).where(Problem.label == "S")).one()
+    cid = new_contest(admin, "画像のコンテスト", start_minutes=-1)
+    pid = new_problem(admin, cid, "S", "図のある問題", statement="下の図を見よ。\n\n![図1](fig.png)")
 
     # 画面からサンプルを追加・ファイル名に sample を含むケースは自動でサンプル
     r = admin.post(f"/admin/problems/{pid}/samples", data={"input_text": "1 2", "output_text": "3"})
@@ -206,16 +266,13 @@ def test_samples_and_images(admin):
     # 参加者には編集ボタンが出ない。開始前は画像も見えない
     erin = user_client("erin@example.com", "Erin")
     assert "編集画面に戻る" not in erin.get(f"/problems/{pid}").text
-    admin.post("/admin/contest", data={
-        "name": "c", "start_at": to_input_value(utcnow() + timedelta(hours=1)), "end_at": "",
-        "registration_open": "on", "penalty_minutes": "5",
-    })
+    set_contest(admin, cid, "画像のコンテスト", utcnow() + timedelta(hours=1))
     assert erin.get(f"/problems/{pid}/assets/fig.png").status_code == 404
 
     # サンプルから外すと問題ページから消える
     with SessionLocal() as db:
-        cid = db.scalars(select(Testcase.id).where(Testcase.problem_id == pid, Testcase.name == "sample1")).one()
-    admin.post(f"/admin/problems/{pid}/testcases/{cid}/toggle_sample")
+        case_id = db.scalars(select(Testcase.id).where(Testcase.problem_id == pid, Testcase.name == "sample1")).one()
+    admin.post(f"/admin/problems/{pid}/testcases/{case_id}/toggle_sample")
     assert "入力例 2" not in admin.get(f"/problems/{pid}").text
 
 
@@ -226,15 +283,12 @@ def test_api_requires_login():
 
 
 def test_judge_mode_and_large_samples(admin):
-    admin.post("/admin/contest", data={
-        "name": "c", "start_at": to_input_value(utcnow() - timedelta(minutes=1)), "end_at": "",
-        "registration_open": "on", "penalty_minutes": "5",
-    })
+    cid = new_contest(admin, "判定方法のコンテスト", start_minutes=-1)
     base = {"label": "F", "title": "割り算", "statement": "", "points": "100",
             "time_limit_ms": "2000", "memory_limit_mb": "256"}
-    admin.post("/admin/problems/new", data={**base, "judge_mode": "float", "float_tolerance": "1e-9"})
+    pid = new_problem(admin, cid, "F", "割り算", judge_mode="float", float_tolerance="1e-9")
     with SessionLocal() as db:
-        p = db.scalars(select(Problem).where(Problem.label == "F")).one()
+        p = db.get(Problem, pid)
         assert (p.judge_mode, p.float_tolerance) == ("float", 1e-9)
     page = admin.get(f"/problems/{p.id}").text
     assert "相対誤差が 1e-09 以下なら正解" in page

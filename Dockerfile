@@ -5,8 +5,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# 提出言語の処理系（C / C++ は元のイメージの GCC を使う）
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-venv \
+    && apt-get install -y --no-install-recommends \
+        python3 python3-venv pypy3 default-jdk-headless rustc golang-go nodejs \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/venv \
     # 提出コードを実行するための権限の無いユーザー
@@ -34,6 +36,28 @@ RUN HDR="$(find /usr/local/include/c++ -path '*/bits/stdc++.h' | head -n 1)" \
     && cp "$HDR" /opt/pch/bits/stdc++.h \
     && g++ $CXX_FLAGS -x c++-header /opt/pch/bits/stdc++.h -o /opt/pch/bits/stdc++.h.gch \
     && chmod -R a+rX /opt/pch
+
+# Go の標準ライブラリを事前にビルドしておく（0.1 CPU の環境では提出ごとにビルドすると数分かかるため）。
+# 提出のコンパイル時はこれを作業ディレクトリに複製して使う。環境変数は languages.py と合わせること。
+RUN mkdir -p /tmp/gowarm \
+    && printf 'package main\n\nimport (\n\t_ "bufio"\n\t_ "container/heap"\n\t_ "container/list"\n\t_ "fmt"\n\t_ "math"\n\t_ "math/big"\n\t_ "os"\n\t_ "sort"\n\t_ "strconv"\n\t_ "strings"\n)\n\nfunc main() {}\n' > /tmp/gowarm/main.go \
+    && cd /tmp/gowarm \
+    && GOCACHE=/opt/gocache GOPATH=/tmp/gowarm/gopath GO111MODULE=off GOPROXY=off GOTOOLCHAIN=local \
+       CGO_ENABLED=0 GOFLAGS=-trimpath go build -o main main.go \
+    && chmod -R a+rX /opt/gocache \
+    && cd / && rm -rf /tmp/gowarm
+
+# 言語のバージョン（提出画面の言語名に表示する）
+RUN printf '{"c": "%s", "python": "%s", "pypy": "%s", "java": "%s", "rust": "%s", "go": "%s", "javascript": "%s"}\n' \
+        "$(gcc -dumpfullversion)" \
+        "$(python3 -c 'import platform; print(platform.python_version())')" \
+        "$(pypy3 -c 'import sys; print(".".join(map(str, sys.pypy_version_info[:3])))')" \
+        "$(javac -version 2>&1 | awk '{print $2}')" \
+        "$(rustc --version | awk '{print $2}')" \
+        "$(go version | awk '{print $3}' | sed 's/^go//')" \
+        "$(node --version | sed 's/^v//')" \
+        > /opt/lang-versions.json \
+    && cat /opt/lang-versions.json
 
 WORKDIR /srv
 COPY requirements.txt .

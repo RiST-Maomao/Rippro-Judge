@@ -51,6 +51,46 @@ def test_upgrade_legacy_db_keeps_data(tmp_path):
         assert len(conn.execute(text("SELECT join_code FROM team")).scalar()) == 8
         # 既存の提出が外部キーの連鎖削除で消えていない
         assert conn.execute(text("SELECT count(*) FROM submission")).scalar() == 1
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
+        # 既存の問題・チームは最初のコンテストに入る
+        assert conn.execute(text("SELECT contest_id FROM problem")).scalar() == 1
+        assert conn.execute(text("SELECT contest_id FROM team")).scalar() == 1
 
     run_migrations(engine)  # 2 回目は何もしない
+
+
+
+def test_upgrade_moves_team_membership(tmp_path):
+    """0004（1 コンテストだけの時代）の所属を team_member に移し、チーム名はコンテスト内で一意にする。"""
+    engine = _engine(tmp_path / "v4.db")
+    cfg = alembic_config()
+    now = datetime(2026, 12, 1)
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0004")
+        conn.execute(text("INSERT INTO contest (id, name, registration_open, penalty_minutes) VALUES (7, 'c', 1, 5)"))
+        conn.execute(text("INSERT INTO team (id, name, join_code, created_at) VALUES (1, 'えんじ', 'ABCD2345', :t)"), {"t": now})
+        conn.execute(text(
+            "INSERT INTO users (id, email, name, password_hash, team_id, created_at)"
+            " VALUES (1, 'a@example.com', 'A', 'x', 1, :t), (2, 'b@example.com', 'B', 'x', NULL, :t)"
+        ), {"t": now})
+
+    run_migrations(engine)
+
+    insp = inspect(engine)
+    assert "team_id" not in {c["name"] for c in insp.get_columns("users")}
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT team_id, user_id, contest_id FROM team_member")).all() == [(1, 1, 7)]
+        assert conn.execute(text("SELECT contest_id FROM team")).scalar() == 7
+        assert conn.execute(text("SELECT visible FROM contest")).scalar() in (1, True)
+        # 別のコンテストなら同じチーム名を使える
+        conn.execute(text("INSERT INTO contest (id, name, registration_open, penalty_minutes, visible) VALUES (8, 'd', 1, 5, 1)"))
+        conn.execute(text(
+            "INSERT INTO team (name, join_code, created_at, contest_id) VALUES ('えんじ', 'EFGH2345', :t, 8)"
+        ), {"t": now})
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO team (name, join_code, created_at, contest_id) VALUES ('えんじ', 'JKLM2345', :t, 8)"
+        ), {"t": now})

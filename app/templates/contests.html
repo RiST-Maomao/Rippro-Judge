@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>コンテスト一覧</h1>
+{% if not user %}
+<p class="muted">参加するには <a href="/login">ログイン</a> するか <a href="/register">アカウントを作成</a> してください。アカウントは全てのコンテストで共通です。</p>
+{% endif %}
+
+{% for key, title in [("running", "開催中"), ("before", "開催予定"), ("ended", "終了したコンテスト")] %}
+{% set items = groups[key] %}
+{% if items or key == "running" %}
+<section class="card">
+  <h2>{{ title }}</h2>
+  {% if not items %}
+    <p class="muted">開催中のコンテストはありません。</p>
+  {% else %}
+  <table class="table contest-list">
+    <thead><tr><th>コンテスト</th><th>開始</th><th>終了</th><th></th></tr></thead>
+    <tbody>
+    {% for c in items %}
+      <tr>
+        <td><a href="/contests/{{ c.id }}"><strong>{{ c.name }}</strong></a>
+          {% if not c.visible %} <span class="badge">非公開</span>{% endif %}</td>
+        <td>{{ c.start_at|jst("%Y-%m-%d %H:%M") or "未定" }}</td>
+        <td>{{ c.end_at|jst("%Y-%m-%d %H:%M") or "—" }}</td>
+        <td><a class="btn btn-small {{ '' if key == 'running' else 'btn-ghost' }}" href="/contests/{{ c.id }}">{{ "参加する" if key == "running" else "詳細" }}</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}
+{% endfor %}
+{% endblock %}

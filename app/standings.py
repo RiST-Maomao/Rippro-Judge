@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .contest import get_contest, list_problems
-from .models import AC, NO_PENALTY_STATUSES, PENDING_STATUSES, Problem, Submission, Team
+from .contest import list_problems
+from .models import AC, NO_PENALTY_STATUSES, PENDING_STATUSES, Contest, Problem, Submission, Team
 
 
 @dataclass
@@ -49,17 +49,18 @@ class Row:
         return self.last_ac + self.penalty_seconds
 
 
-def compute_standings(db: Session) -> tuple[list[Problem], list[Row]]:
-    contest = get_contest(db)
-    problems = list_problems(db)
+def compute_standings(db: Session, contest: Contest) -> tuple[list[Problem], list[Row]]:
+    problems = list_problems(db, contest.id)
     points = {p.id: p.points for p in problems}
     penalty_sec = max(0, contest.penalty_minutes or 0) * 60
-    teams = list(db.scalars(select(Team).order_by(Team.id)))
+    teams = list(db.scalars(select(Team).where(Team.contest_id == contest.id).order_by(Team.id)))
     rows = {t.id: Row(team=t, cells={p.id: Cell() for p in problems}) for t in teams}
 
     q = select(
         Submission.team_id, Submission.problem_id, Submission.status, Submission.submitted_at
-    ).order_by(Submission.submitted_at, Submission.id)
+    ).where(Submission.problem_id.in_(list(points))).order_by(
+        Submission.submitted_at, Submission.id
+    )
     if contest.start_at is not None:
         q = q.where(Submission.submitted_at >= contest.start_at)
     if contest.end_at is not None:

@@ -9,10 +9,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..auth import current_user, hash_password, verify_password
-from ..contest import BEFORE, UNSET, contest_phase, get_contest
+from ..contest import BEFORE, UNSET, contest_phase, team_of
 from ..db import get_db
-from ..models import Submission, Team, User
+from ..models import Submission, Team, TeamMember, User
 from ..web import flash, redirect, render
+from .public import get_visible_contest
 
 router = APIRouter()
 
@@ -49,11 +50,8 @@ def register(
     db: Session = Depends(get_db),
 ):
     email, name = email.strip().lower(), _clean(name)
-    contest = get_contest(db)
     error = None
-    if not contest.registration_open:
-        error = "現在アカウント登録は締め切られています。"
-    elif not EMAIL_RE.fullmatch(email) or len(email) > 254:
+    if not EMAIL_RE.fullmatch(email) or len(email) > 254:
         error = "メールアドレスの形式が正しくありません。"
     elif not name or len(name) > NAME_MAX:
         error = f"名前は 1〜{NAME_MAX} 文字で入力してください。"
@@ -69,7 +67,7 @@ def register(
     db.add(user)
     db.commit()
     request.session["user_id"] = user.id
-    flash(request, "アカウントを作成しました。続けてチームを作成するか、チームに参加してください。", "success")
+    flash(request, "アカウントを作成しました。参加するコンテストを選んで、チームを作成するか参加してください。", "success")
     return redirect("/")
 
 
@@ -101,75 +99,91 @@ def logout(request: Request):
     return redirect("/")
 
 
-# ---------- チーム ----------
+# ---------- チーム（コンテストごと） ----------
 
-def _require_teamless_user(request: Request, db: Session):
-    """(user, エラー時のリダイレクト) を返す。"""
+def _require_teamless_user(request: Request, db: Session, contest_id: int):
+    """(user, contest, エラー時のリダイレクト) を返す。"""
+    contest = get_visible_contest(db, request, contest_id)
+    top = redirect(f"/contests/{contest.id}")
     user = current_user(request, db)
     if user is None:
         flash(request, "先にログインしてください。", "warn")
-        return None, redirect("/login")
-    if user.team is not None:
-        flash(request, "既にチームに所属しています。", "warn")
-        return None, redirect("/")
-    if not get_contest(db).registration_open:
-        flash(request, "現在チームの作成・参加は締め切られています。", "error")
-        return None, redirect("/")
-    return user, None
+        return None, contest, redirect("/login")
+    if team_of(db, user, contest.id) is not None:
+        flash(request, "このコンテストでは既にチームに所属しています。", "warn")
+        return None, contest, top
+    if not contest.registration_open:
+        flash(request, "現在このコンテストのチームの作成・参加は締め切られています。", "error")
+        return None, contest, top
+    return user, contest, None
 
 
-@router.post("/team/create")
-def create_team(request: Request, team_name: str = Form(""), db: Session = Depends(get_db)):
-    user, r = _require_teamless_user(request, db)
+@router.post("/contests/{contest_id}/team/create")
+def create_team(contest_id: int, request: Request, team_name: str = Form(""), db: Session = Depends(get_db)):
+    user, contest, r = _require_teamless_user(request, db, contest_id)
     if r:
         return r
+    top = redirect(f"/contests/{contest.id}")
     team_name = _clean(team_name)
     if not team_name or len(team_name) > NAME_MAX:
         flash(request, f"チーム名は 1〜{NAME_MAX} 文字で入力してください。", "error")
-        return redirect("/")
-    if db.scalars(select(Team).where(Team.name == team_name)).first() is not None:
+        return top
+    exists = db.scalars(select(Team.id).where(Team.contest_id == contest.id, Team.name == team_name)).first()
+    if exists is not None:
         flash(request, "そのチーム名は既に使われています。", "error")
-        return redirect("/")
-    team = Team(name=team_name, join_code=new_join_code(db))
+        return top
+    team = Team(contest_id=contest.id, name=team_name, join_code=new_join_code(db))
     db.add(team)
-    user.team = team
+    db.flush()
+    db.add(TeamMember(team_id=team.id, user_id=user.id, contest_id=contest.id))
     db.commit()
     flash(request, f"チーム「{team.name}」を作成しました。招待コードをチームメンバーに伝えてください。", "success")
-    return redirect("/")
+    return top
 
 
-@router.post("/team/join")
-def join_team(request: Request, join_code: str = Form(""), db: Session = Depends(get_db)):
-    user, r = _require_teamless_user(request, db)
+@router.post("/contests/{contest_id}/team/join")
+def join_team(contest_id: int, request: Request, join_code: str = Form(""), db: Session = Depends(get_db)):
+    user, contest, r = _require_teamless_user(request, db, contest_id)
     if r:
         return r
+    top = redirect(f"/contests/{contest.id}")
     code = join_code.strip().upper().replace("-", "").replace(" ", "")
     team = db.scalars(select(Team).where(Team.join_code == code)).first() if code else None
-    if team is None:
+    if team is None or team.contest_id != contest.id:
         flash(request, "招待コードが正しくありません。", "error")
-        return redirect("/")
-    user.team = team
+        return top
+    db.add(TeamMember(team_id=team.id, user_id=user.id, contest_id=contest.id))
     db.commit()
     flash(request, f"チーム「{team.name}」に参加しました。", "success")
-    return redirect("/")
+    return top
 
 
-@router.post("/team/leave")
-def leave_team(request: Request, db: Session = Depends(get_db)):
+@router.post("/contests/{contest_id}/team/leave")
+def leave_team(contest_id: int, request: Request, db: Session = Depends(get_db)):
+    contest = get_visible_contest(db, request, contest_id)
+    top = redirect(f"/contests/{contest.id}")
     user = current_user(request, db)
-    if user is None or user.team is None:
-        return redirect("/")
-    if contest_phase(get_contest(db)) not in (UNSET, BEFORE):
+    team = team_of(db, user, contest.id)
+    if team is None:
+        return top
+    if contest_phase(contest) not in (UNSET, BEFORE):
         flash(request, "コンテスト開始後はチームを抜けられません。", "error")
-        return redirect("/")
-    team = user.team
-    user.team = None
+        return top
+    leave_and_cleanup(db, team, user)
+    db.commit()
+    flash(request, "チームを抜けました。", "success")
+    return top
+
+
+def leave_and_cleanup(db: Session, team: Team, user: User) -> None:
+    """チームから外し、誰もいなくなり提出も無いチームは削除する。"""
+    for m in list(team.memberships):
+        if m.user_id == user.id:
+            team.memberships.remove(m)  # delete-orphan で削除される
+            if m in user.memberships:
+                user.memberships.remove(m)
     db.flush()
-    # 誰もいなくなり提出も無いチームは削除する
-    remaining = db.scalar(select(func.count()).select_from(User).where(User.team_id == team.id))
+    remaining = db.scalar(select(func.count()).select_from(TeamMember).where(TeamMember.team_id == team.id))
     has_subs = db.scalars(select(Submission.id).where(Submission.team_id == team.id)).first()
     if remaining == 0 and has_subs is None:
         db.delete(team)
-    db.commit()
-    flash(request, "チームを抜けました。", "success")
-    return redirect("/")

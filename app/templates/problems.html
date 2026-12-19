@@ -15,7 +15,7 @@
       <td class="num">{{ p.points }}</td>
       <td class="num">{{ "%.1f"|format(p.time_limit_ms / 1000) }} 秒</td>
       <td class="num">{{ p.memory_limit_mb }} MB</td>
-      <td><a class="btn btn-small" href="/submit?problem_id={{ p.id }}">提出</a></td>
+      <td><a class="btn btn-small" href="/contests/{{ contest.id }}/submit?problem_id={{ p.id }}">提出</a></td>
     </tr>
   {% endfor %}
   </tbody>

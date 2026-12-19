@@ -9,8 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import config
-from .contest import get_contest
-from .db import SessionLocal, engine
+from .db import engine
 from .judge.worker import worker
 from .migrate import run_migrations
 from .routes import admin, api, auth, public
@@ -21,8 +20,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     run_migrations(engine)
-    with SessionLocal() as db:
-        get_contest(db)
     if config.JUDGE_ENABLED:
         worker.start()
     yield

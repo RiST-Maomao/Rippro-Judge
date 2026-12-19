@@ -8,7 +8,7 @@
 {% endblock %}
 {% block content %}
 <div class="page-nav">
-  <a href="/problems">← 問題一覧</a>
+  <a href="/contests/{{ contest.id }}/problems">← 問題一覧</a>
   {% if is_admin %}<a class="btn btn-small" href="/admin/problems/{{ problem.id }}">✎ 編集画面に戻る</a>{% endif %}
 </div>
 <h1><span class="label">{{ problem.label }}</span> {{ problem.title }}</h1>
@@ -52,7 +52,7 @@
     {% set selected = problem.id %}{% set source = "" %}
     {% include "_submit_form.html" %}
   {% elif user %}
-    <p>提出するには <a href="/">ホーム</a> でチームを作成するか、チームに参加してください。</p>
+    <p>提出するには <a href="/contests/{{ contest.id }}">コンテストのページ</a> でチームを作成するか、チームに参加してください。</p>
   {% else %}
     <p>提出するには <a href="/login">ログイン</a> してください。</p>
   {% endif %}

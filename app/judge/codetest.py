@@ -57,12 +57,12 @@ def run_tests(
         ws.write_source(lang.source_name, source)
         message = ""
         if lang.compile_cmd:
-            ok, message = compile_in(ws, lang.compile_cmd)
+            ok, message = compile_in(ws, lang.compile_cmd, env=lang.env)
             if not ok:
                 return TestOutcome(compile_ok=False, compile_message=message)
         outcome = TestOutcome(compile_ok=True, compile_message=message)
         for name, input_data, expected in cases:
-            res = execute(ws, lang.run_cmd, input_data, time_limit_ms, memory_limit_mb)
+            res = execute(ws, lang, input_data, time_limit_ms, memory_limit_mb)
             if res.status != "OK":
                 verdict = res.status
             elif expected is None or judge is None:
@@ -84,7 +84,13 @@ def run_tests(
         return outcome
 
 
-_DIAG_RE = re.compile(r"^main\.cpp:(\d+):(\d+): (fatal error|error|warning|note): (.*)$")
+# gcc / Python / gofmt 形式:  main.cpp:3:14: error: ...   （gofmt は「error:」が無い）
+_DIAG_RE = re.compile(
+    r"^(?:\./)?(?P<file>[\w.]+):(?P<line>\d+)(?::(?P<col>\d+))?: "
+    r"(?:(?P<sev>fatal error|error|warning|note)(?:\[\w+\])?: )?(?P<msg>.*)$"
+)
+# node --check 形式:  /path/main.js:3   …   SyntaxError: Unexpected token
+_NODE_LOC_RE = re.compile(r"main\.js:(\d+)$")
 
 
 @dataclass
@@ -101,15 +107,32 @@ def syntax_check(lang: Language, source: str) -> list[Diagnostic]:
         return []
     with Workspace() as ws:
         ws.write_source(lang.source_name, source)
-        _, message = compile_in(ws, lang.syntax_check_cmd, timeout_sec=SYNTAX_CHECK_TIMEOUT_SEC)
+        _, message = compile_in(
+            ws, lang.syntax_check_cmd, timeout_sec=SYNTAX_CHECK_TIMEOUT_SEC, env=lang.env
+        )
+    if lang.diagnostic_format == "node":
+        return _parse_node(message)
     lines = source.split("\n")
     diagnostics = []
     for line in message.splitlines():
-        if m := _DIAG_RE.match(line):
-            severity = "error" if "error" in m.group(3) else m.group(3)
-            d = Diagnostic(int(m.group(1)), int(m.group(2)), severity, m.group(4))
-            diagnostics.append(_move_to_previous_token(d, lines))
+        m = _DIAG_RE.match(line)
+        if not m or m.group("file") != lang.source_name:
+            continue
+        sev = m.group("sev") or "error"
+        severity = "error" if "error" in sev else sev
+        d = Diagnostic(int(m.group("line")), int(m.group("col") or 1), severity, m.group("msg"))
+        diagnostics.append(_move_to_previous_token(d, lines))
     return diagnostics
+
+
+def _parse_node(message: str) -> list[Diagnostic]:
+    line_no = None
+    for line in message.splitlines():
+        if line_no is None and (m := _NODE_LOC_RE.search(line)):
+            line_no = int(m.group(1))
+        elif line_no is not None and re.match(r"^\w*Error: ", line):
+            return [Diagnostic(line_no, 1, "error", line)]
+    return []
 
 
 def _move_to_previous_token(d: Diagnostic, lines: list[str]) -> Diagnostic:

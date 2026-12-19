@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}チーム・アカウント管理{% endblock %}
+{% block title %}チーム管理{% endblock %}
 {% block content %}
-<p><a href="/admin">← 管理に戻る</a></p>
+<p><a href="/admin/contests/{{ contest.id }}">← {{ contest.name }} の管理に戻る</a></p>
 
 <h1>チーム（{{ teams|length }}）</h1>
+<p class="muted small">アカウントのパスワード再設定・削除は <a href="/admin/users">アカウント</a> から行えます（全コンテスト共通）。</p>
 {% if teams %}
 <table class="table">
   <thead><tr><th>#</th><th>チーム名</th><th>メンバー</th><th>招待コード</th><th>作成日時</th><th></th></tr></thead>
@@ -12,7 +13,12 @@
     <tr>
       <td>{{ t.id }}</td>
       <td>{{ t.name }}</td>
-      <td>{% for m in t.members %}{{ m.name }}{% if not loop.last %}、{% endif %}{% else %}<span class="muted">なし</span>{% endfor %}</td>
+      <td>{% for m in t.members %}
+          {{ m.name }} <span class="muted small">{{ m.email }}</span>
+          <form method="post" action="/admin/teams/{{ t.id }}/members/{{ m.id }}/remove" class="inline" onsubmit="return confirm('{{ m.name }} をチームから外しますか？')">
+            <button class="link small">外す</button>
+          </form>{% if not loop.last %}<br>{% endif %}
+        {% else %}<span class="muted">なし</span>{% endfor %}</td>
       <td><code>{{ t.join_code }}</code></td>
       <td>{{ t.created_at|jst }}</td>
       <td>
@@ -26,38 +32,5 @@
 </table>
 {% else %}
 <p class="muted">チームはまだありません。</p>
-{% endif %}
-
-<h1>アカウント（{{ users|length }}）</h1>
-{% if users %}
-<table class="table">
-  <thead><tr><th>#</th><th>名前</th><th>メールアドレス</th><th>チーム</th><th>パスワード再設定</th><th></th></tr></thead>
-  <tbody>
-  {% for u in users %}
-    <tr>
-      <td>{{ u.id }}</td>
-      <td>{{ u.name }}</td>
-      <td>{{ u.email }}</td>
-      <td>{% if u.team %}{{ u.team.name }}
-        <form method="post" action="/admin/users/{{ u.id }}/remove_from_team" class="inline" onsubmit="return confirm('{{ u.name }} をチームから外しますか？')">
-          <button class="link small">外す</button>
-        </form>{% else %}<span class="muted">未所属</span>{% endif %}</td>
-      <td>
-        <form method="post" action="/admin/users/{{ u.id }}/password" class="inline-form">
-          <input type="text" name="password" minlength="6" placeholder="新しいパスワード" required>
-          <button class="btn btn-small btn-ghost">変更</button>
-        </form>
-      </td>
-      <td>
-        <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline" onsubmit="return confirm('アカウント {{ u.email }} を削除しますか？（提出はチームに残ります）')">
-          <button class="link danger">削除</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p class="muted">アカウントはまだありません。</p>
 {% endif %}
 {% endblock %}

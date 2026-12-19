@@ -35,7 +35,7 @@ NO_PENALTY_STATUSES = (CE, IE)
 
 
 class Contest(Base):
-    """開催中のコンテスト（1 行のみ使う）。"""
+    """コンテスト。複数を同時に開催できる（問題・チームはコンテストごと）。"""
 
     __tablename__ = "contest"
 
@@ -43,9 +43,21 @@ class Contest(Base):
     name: Mapped[str] = mapped_column(String(200), default="Rippro コンテスト")
     start_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     end_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # チームの作成・参加を受け付けるか
     registration_open: Mapped[bool] = mapped_column(Boolean, default=True)
     # AC した問題について「誤答 1 回あたり何分」をタイムに加算するか
     penalty_minutes: Mapped[int] = mapped_column(Integer, default=5)
+    # 参加者のコンテスト一覧に表示するか（準備中のコンテストは非公開にしておく）
+    visible: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow, nullable=True)
+
+    problems: Mapped[list[Problem]] = relationship(
+        back_populates="contest", cascade="all, delete-orphan", passive_deletes=True,
+        order_by=lambda: (Problem.label, Problem.id),
+    )
+    teams: Mapped[list[Team]] = relationship(
+        back_populates="contest", cascade="all, delete-orphan", passive_deletes=True, order_by="Team.id",
+    )
 
 
 class User(Base):
@@ -57,33 +69,58 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True)
     name: Mapped[str] = mapped_column(String(64))
     password_hash: Mapped[str] = mapped_column(String(255))
-    team_id: Mapped[int | None] = mapped_column(
-        ForeignKey("team.id", ondelete="SET NULL"), nullable=True, index=True
-    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
-    team: Mapped[Team | None] = relationship(back_populates="members")
+    memberships: Mapped[list[TeamMember]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class Team(Base):
     __tablename__ = "team"
+    __table_args__ = (UniqueConstraint("contest_id", "name", name="uq_team_contest_name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(64), unique=True)
+    contest_id: Mapped[int] = mapped_column(ForeignKey("contest.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(64))  # コンテスト内で一意
     # チーム参加用の招待コード（チームメンバーにだけ表示される）
     join_code: Mapped[str] = mapped_column(String(16), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
-    members: Mapped[list[User]] = relationship(back_populates="team", order_by="User.id")
+    contest: Mapped[Contest] = relationship(back_populates="teams")
+    memberships: Mapped[list[TeamMember]] = relationship(
+        back_populates="team", cascade="all, delete-orphan", passive_deletes=True,
+        order_by="TeamMember.id",
+    )
+    members: Mapped[list[User]] = relationship(
+        secondary="team_member", order_by="User.id", viewonly=True
+    )
     submissions: Mapped[list[Submission]] = relationship(
         back_populates="team", cascade="all, delete-orphan", passive_deletes=True
     )
+
+
+class TeamMember(Base):
+    """チームの所属。1 人はコンテストごとに 1 チームまで。"""
+
+    __tablename__ = "team_member"
+    __table_args__ = (UniqueConstraint("user_id", "contest_id", name="uq_team_member_user_contest"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("team.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    contest_id: Mapped[int] = mapped_column(ForeignKey("contest.id", ondelete="CASCADE"))
+    joined_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    team: Mapped[Team] = relationship(back_populates="memberships")
+    user: Mapped[User] = relationship(back_populates="memberships")
 
 
 class Problem(Base):
     __tablename__ = "problem"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    contest_id: Mapped[int] = mapped_column(ForeignKey("contest.id", ondelete="CASCADE"), index=True)
     label: Mapped[str] = mapped_column(String(16))  # A, B, C ...
     title: Mapped[str] = mapped_column(String(200))
     statement: Mapped[str] = mapped_column(Text, default="")
@@ -95,6 +132,7 @@ class Problem(Base):
     float_tolerance: Mapped[float] = mapped_column(Float, default=1e-6)  # 絶対誤差・相対誤差の許容値
     checker_source: Mapped[str] = mapped_column(Text, default="")  # 特別ジャッジの C++ ソース（testlib 可）
 
+    contest: Mapped[Contest] = relationship(back_populates="problems")
     testcases: Mapped[list[Testcase]] = relationship(
         back_populates="problem", cascade="all, delete-orphan", passive_deletes=True
     )

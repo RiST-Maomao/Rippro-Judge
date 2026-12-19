@@ -108,30 +108,41 @@ def run_limited(
     cpu_limit_sec: float | None,
     wall_limit_sec: float,
     memory_mb: int | None,
+    *,
+    data_mb: int | None = None,
+    stack_mb: int | None = None,
+    env: dict[str, str] | None = None,
+    nproc: int = 64,
 ) -> ProcessResult:
-    """制限付きでコマンドを実行する。実際の制限設定と計測は launcher.c が行う。"""
+    """制限付きでコマンドを実行する。実際の制限設定と計測は launcher.c が行う。
+
+    memory_mb は仮想メモリ上限(RLIMIT_AS)、data_mb は書き込み可能メモリの上限(RLIMIT_DATA)。
+    """
     if pwd is None:
         raise RuntimeError("ジャッジは Linux 上でのみ動作します（WSL か Docker を使ってください）")
     ids = _sandbox_ids()
     result_path = result_dir / "rusage.txt"
     result_path.unlink(missing_ok=True)
     as_bytes = memory_mb * MB if memory_mb is not None else -1
+    data_bytes = data_mb * MB if data_mb is not None else -1
     args = [
         launcher_path(),
         str(math.ceil(cpu_limit_sec) + 1 if cpu_limit_sec is not None else -1),
         str(as_bytes),
+        str(data_bytes),
         str(config.MAX_OUTPUT_MB * MB),
-        str(as_bytes),  # スタックもメモリ上限まで使えるようにする
+        # スタックもメモリ上限まで使えるようにする（深い再帰用）
+        str(stack_mb * MB if stack_mb is not None else max(as_bytes, data_bytes)),
         str(ids[0] if ids else -1),
         str(ids[1] if ids else -1),
-        "64",
+        str(nproc),
         str(result_path),
         *cmd,
     ]
     start = time.monotonic()
     proc = subprocess.Popen(
         args, cwd=str(cwd), stdin=stdin, stdout=stdout, stderr=stderr,
-        env=SAFE_ENV, start_new_session=True, close_fds=True,
+        env={**SAFE_ENV, **(env or {})}, start_new_session=True, close_fds=True,
     )
     wall_timeout = False
     while True:
@@ -214,7 +225,9 @@ class Workspace:
         self.cleanup()
 
 
-def compile_in(ws: Workspace, compile_cmd, timeout_sec: float | None = None) -> tuple[bool, str]:
+def compile_in(
+    ws: Workspace, compile_cmd, timeout_sec: float | None = None, env: dict[str, str] | None = None,
+) -> tuple[bool, str]:
     """コンパイルして (成功したか, コンパイラのメッセージ) を返す。"""
     timeout_sec = timeout_sec or config.COMPILE_TIMEOUT_SEC
     log_path = ws.io / "compile.log"
@@ -229,6 +242,8 @@ def compile_in(ws: Workspace, compile_cmd, timeout_sec: float | None = None) -> 
             cpu_limit_sec=timeout_sec,
             wall_limit_sec=timeout_sec * 3,
             memory_mb=None,
+            env=env,
+            nproc=256,  # javac / go build などはスレッドを多く使う
         )
     message = log_path.read_bytes().decode("utf-8", errors="replace")
     message = message.replace(str(ws.build) + "/", "")
@@ -243,7 +258,9 @@ def compile_in(ws: Workspace, compile_cmd, timeout_sec: float | None = None) -> 
 # 実際の使用量は最大常駐メモリ(ru_maxrss)で判定する。
 MEMORY_SLACK_MB = 32
 # 確保失敗で異常終了したときに stderr に出るメッセージ
-_ALLOC_FAILURE_MARKERS = (b"bad_alloc", b"Cannot allocate memory", b"out of memory")
+_ALLOC_FAILURE_MARKERS = (
+    b"bad_alloc", b"Cannot allocate memory", b"out of memory", b"OutOfMemoryError", b"MemoryError",
+)
 
 
 @dataclass
@@ -254,7 +271,8 @@ class ExecResult:
     output: bytes
 
 
-def execute(ws: Workspace, run_cmd, input_data: bytes, time_limit_ms: int, memory_mb: int) -> ExecResult:
+def execute(ws: Workspace, lang, input_data: bytes, time_limit_ms: int, memory_mb: int) -> ExecResult:
+    """lang（languages.Language）のプログラムを 1 ケース実行する。"""
     in_path = ws.io / "input.txt"
     out_path = ws.io / "output.txt"
     err_path = ws.io / "stderr.txt"
@@ -262,7 +280,7 @@ def execute(ws: Workspace, run_cmd, input_data: bytes, time_limit_ms: int, memor
     tl = time_limit_ms / 1000
     with open(in_path, "rb") as fin, open(out_path, "wb") as fout, open(err_path, "wb") as ferr:
         res = run_limited(
-            run_cmd,
+            lang.run_args(memory_mb),
             cwd=ws.build,
             result_dir=ws.io,
             stdin=fin,
@@ -270,7 +288,7 @@ def execute(ws: Workspace, run_cmd, input_data: bytes, time_limit_ms: int, memor
             stderr=ferr,
             cpu_limit_sec=tl,
             wall_limit_sec=tl * config.WALL_TIME_FACTOR + 1,
-            memory_mb=memory_mb + MEMORY_SLACK_MB,
+            **lang.run_limits(memory_mb),
         )
     time_ms = int(res.cpu_sec * 1000)
     failed = res.signal is not None or res.exit_code != 0

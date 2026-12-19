@@ -12,7 +12,7 @@
   {% endif %}
   <label>言語
     <select name="language">
-      {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}">{{ lang.label }}</option>{% endfor %}
+      {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" data-monaco="{{ lang.monaco }}" data-template="{{ lang.template }}" data-syntax="{{ '1' if lang.syntax_check_cmd else '' }}">{{ lang.label }}</option>{% endfor %}
     </select>
   </label>
   <div class="field">
@@ -23,7 +23,8 @@
     <textarea name="source" rows="18" spellcheck="false" class="code" data-code-editor
       placeholder="#include <bits/stdc++.h>&#10;using namespace std;&#10;&#10;int main() {&#10;    &#10;}">{{ source }}</textarea>
   </div>
-  <label>またはファイルを読み込む <input type="file" name="source_file" accept=".cpp,.cc,.cxx,.txt" data-source-file></label>
+  <label>またはファイルを読み込む <input type="file" name="source_file" accept=".cpp,.cc,.cxx,.c,.py,.java,.rs,.go,.js,.txt" data-source-file></label>
+  {% if "java" in LANGUAGES %}<p class="muted small">Java はクラス名を <code>Main</code> にしてください。</p>{% endif %}
 
   <div class="actions-left">
     <button class="btn" type="submit">提出する</button>
