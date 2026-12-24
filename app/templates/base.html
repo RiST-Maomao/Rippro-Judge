@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{{ contest.name if contest else "コンテスト一覧" }}{% endblock %} - Rippro Judge</title>
+  <title>{% block title %}{{ contest.name if contest else "コンテスト一覧" }}{% endblock %} - RiPPro Judge</title>
   <link rel="stylesheet" href="{{ static_url("style.css") }}">
   {% block head %}{% endblock %}
 </head>
@@ -21,7 +21,7 @@
       {% if is_admin %}<a class="nav-admin" href="/admin/contests/{{ contest.id }}">管理</a>{% endif %}
     </nav>
     {% else %}
-    <a class="brand" href="/">Rippro Judge</a>
+    <a class="brand" href="/">RiPPro Judge</a>
     <nav class="nav">
       <a href="/">コンテスト一覧</a>
       {% if is_admin %}<a class="nav-admin" href="/admin">管理</a>{% endif %}
@@ -47,7 +47,7 @@
   {% block content %}{% endblock %}
 </main>
 <footer class="wrap footer">
-  Rippro Judge
+  RiPPro Judge
   {% if not is_admin %}· <a href="/admin/login">管理者ログイン</a>{% else %}·
     <form method="post" action="/admin/logout" class="inline"><button class="link">管理者ログアウト</button></form>
   {% endif %}

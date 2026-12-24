@@ -45,7 +45,7 @@ class Contest(Base):
     __tablename__ = "contest"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(200), default="Rippro コンテスト")
+    name: Mapped[str] = mapped_column(String(200), default="RiPPro コンテスト")
     start_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     end_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # チームの作成・参加を受け付けるか

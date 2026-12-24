@@ -26,7 +26,7 @@ async def lifespan(_app: FastAPI):
     worker.stop()
 
 
-app = FastAPI(title="Rippro Judge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="RiPPro Judge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     SessionMiddleware,
     secret_key=config.SECRET_KEY,
