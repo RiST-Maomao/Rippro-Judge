@@ -151,6 +151,7 @@ tr.solved td { background: #f3fbf5; }
 .statement table { border-collapse: collapse; }
 .statement td, .statement th { border: 1px solid var(--line); padding: 4px 8px; }
 .statement section + section { margin-top: 1.5rem; }
+.statement .katex .base:has(.op-limits) { padding: .15em 0; } /* Σ・Π の上下に付く範囲が、前後の行にくっつかないようにする */
 .statement .math-block { white-space: pre; background: #f6f8fa; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow-x: auto; }
 .statement details { border: 1px solid #cfd4da; border-radius: 6px; padding: .5rem .9rem; margin: .75rem 0; }
 .statement summary { cursor: pointer; }
@@ -251,6 +252,7 @@ html:has(#problem-form) { scroll-padding: 104px 0 90px; } /* 入力中の行が�
 .md-toolbar > div { display: flex; flex-wrap: wrap; gap: .3rem; }
 .md-toolbar button { font: inherit; font-size: .85rem; padding: .25em .7em; border: 1px solid #cfd4da; border-radius: 6px; background: #fff; cursor: pointer; }
 .md-toolbar .math-parts button { min-width: 2.4em; padding: .1em .5em; }
+.md-toolbar .math-parts .katex:has(.op-limits) { font-size: .7em; } /* 範囲が上下に付く Σ・Π で、行が高くなりすぎないようにする */
 .md-toolbar button:hover { background: #f1f3f5; }
 .help { margin-top: 12px; }
 .help summary { cursor: pointer; }

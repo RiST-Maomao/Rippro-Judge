@@ -1,11 +1,16 @@
 {# 数式（KaTeX）。.statement と .math-parts の中の $...$ と $$...$$ を描画する。後から差し替えた部分は renderMath(要素) で描画する #}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script>
+  // 範囲を上下に付ける大きい記号（Σ・Π など）
+  const BIG_OPERATOR = /\\(sum|prod|bigoplus|bigcup|bigcap)(?![a-zA-Z])/;
+
   function renderMath(el) {
     if (!window.renderMathInElement) return; // KaTeX の読み込み前（読み込みが終わると下の onload で描画される）
     renderMathInElement(el, {
       delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }],
       throwOnError: false,
+      // 行内の数式では範囲が記号の右に付いて読みにくいので、AtCoder の問題文と同じ \displaystyle にする（\textstyle と書けば元の形になる）
+      preProcess: (tex) => (BIG_OPERATOR.test(tex) ? "\\displaystyle " + tex : tex),
     });
   }
 </script>
