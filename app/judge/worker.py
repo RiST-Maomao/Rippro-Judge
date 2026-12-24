@@ -12,10 +12,12 @@ import re
 import threading
 from dataclasses import dataclass, field
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, case, select, update
 
 from ..db import SessionLocal
-from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Submission, SubmissionResult
+from ..models import (
+    AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Contest, Problem, Submission, SubmissionResult,
+)
 from ..timeutil import utcnow
 from .checker import CheckerError, Judge, JudgeSpec
 from .languages import LANGUAGES, Language
@@ -136,10 +138,19 @@ def judge_submission(submission_id: int) -> None:
 
 
 def claim_next() -> int | None:
-    """WJ の提出を 1 件取り出して JUDGING にする。"""
+    """WJ の提出を 1 件取り出して JUDGING にする。
+
+    終了したコンテストへの練習提出は、開催中のコンテストのジャッジを待たせないよう後回しにする。
+    """
+    practice = and_(Contest.end_at.is_not(None), Submission.submitted_at >= Contest.end_at)
     with SessionLocal() as db:
         sid = db.scalars(
-            select(Submission.id).where(Submission.status == WJ).order_by(Submission.id).limit(1)
+            select(Submission.id)
+            .join(Problem, Problem.id == Submission.problem_id)
+            .join(Contest, Contest.id == Problem.contest_id)
+            .where(Submission.status == WJ)
+            .order_by(case((practice, 1), else_=0), Submission.id)
+            .limit(1)
         ).first()
         if sid is None:
             return None

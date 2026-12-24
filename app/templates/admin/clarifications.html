@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_macros.html" import clarification %}
+{% block title %}お知らせ・質問の管理{% endblock %}
+{% block head %}{% include "_katex.html" %}{% endblock %}
+{% block content %}
+<p><a href="/admin/contests/{{ contest.id }}">← {{ contest.name }} の管理に戻る</a></p>
+<h1>お知らせ・質問</h1>
+
+<section class="card">
+  <h2>お知らせを出す</h2>
+  <form method="post" action="/admin/contests/{{ contest.id }}/announcements" class="form">
+    <label>どの問題について
+      <select name="problem_id">
+        <option value="">コンテスト全体</option>
+        {% for p in problems %}<option value="{{ p.id }}">{{ p.label }} - {{ p.title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>内容<textarea name="body" rows="3" required placeholder="例: 問題 B の制約に誤りがありました。正しくは $N \leq 1000$ です。"></textarea></label>
+    <div><button class="btn" type="submit">お知らせを出す</button></div>
+  </form>
+  <p class="muted small">コンテストのトップと「お知らせ・質問」に表示され、ページを開いている参加者には 1 分ほどで通知が出ます。</p>
+</section>
+
+<h2>未回答の質問（{{ waiting|length }}）</h2>
+<div data-math>
+{% for c in waiting %}
+  {% call clarification(c, show_team=True, show_problem=True) %}
+    {% include "admin/_answer_form.html" %}
+  {% endcall %}
+{% else %}
+  <p class="muted">未回答の質問はありません。</p>
+{% endfor %}
+
+<h2>回答済みの質問・お知らせ（{{ done|length }}）</h2>
+{% for c in done %}
+  {% call clarification(c, show_team=True, show_problem=True) %}
+    {% if c.team_id %}
+    <details><summary class="small muted">回答を直す</summary>{% include "admin/_answer_form.html" %}</details>
+    {% endif %}
+    <form method="post" action="/admin/clarifications/{{ c.id }}/delete" onsubmit="return confirm('削除しますか？ 参加者からも見えなくなります。')">
+      <button class="link danger small">削除</button>
+    </form>
+  {% endcall %}
+{% else %}
+  <p class="muted">まだありません。</p>
+{% endfor %}
+</div>
+{% endblock %}

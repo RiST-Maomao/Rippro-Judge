@@ -32,6 +32,7 @@ class Base(DeclarativeBase):
 
 
 def get_db():
+    """リクエストごとの DB セッション。使うルートは def で書く（async def だと、DB を待つ間サイト全体が止まる）。"""
     db = SessionLocal()
     try:
         yield db

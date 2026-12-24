@@ -60,9 +60,13 @@ int main(int argc, char* argv[]) {
       <textarea name="statement" rows="18" class="code">{{ problem.statement }}</textarea>
     </label>
     <p class="span2 muted small">入力例・出力例は問題文に書かず、下の「サンプル」に登録してください（問題ページにコピーボタン付きで表示され、コードテストでも使われます）。</p>
+    <label class="span2">解説（任意。コンテストの終了後に参加者へ公開されます。書き方は問題文と同じです）
+      <textarea name="editorial" rows="8" class="code">{{ problem.editorial }}</textarea>
+    </label>
     <div class="span2">
       <button class="btn" type="submit">{{ "作成" if is_new else "保存" }}</button>
       {% if not is_new %}<a class="btn btn-ghost" href="/problems/{{ problem.id }}">参加者画面で確認</a>{% endif %}
+      {% if problem.editorial %}<a class="btn btn-ghost" href="/problems/{{ problem.id }}/editorial">解説を確認</a>{% endif %}
     </div>
   </form>
 </section>
@@ -179,6 +183,13 @@ int main(int argc, char* argv[]) {
 
 <section class="card">
   <h2>その他の操作</h2>
+  {% if copy_targets %}
+  <form method="post" action="/admin/problems/{{ problem.id }}/copy" class="inline-form copy-form">
+    <select name="contest_id" aria-label="コピー先のコンテスト">{% for c in copy_targets %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+    <button class="btn btn-small btn-ghost">このコンテストへ問題をコピー</button>
+  </form>
+  <p class="muted small">問題文・解説・テストケース・画像をコピーします。提出はコピーされません。</p>
+  {% endif %}
   <form method="post" action="/admin/problems/{{ problem.id }}/rejudge" class="inline" onsubmit="return confirm('この問題の全提出をリジャッジしますか？')">
     <button class="btn btn-small btn-ghost">この問題の全提出をリジャッジ</button>
   </form>

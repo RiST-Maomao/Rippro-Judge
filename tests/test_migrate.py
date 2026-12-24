@@ -42,6 +42,7 @@ def test_upgrade_legacy_db_keeps_data(tmp_path):
     insp = inspect(engine)
     assert "users" in insp.get_table_names()
     assert "problem_asset" in insp.get_table_names()
+    assert "clarification" in insp.get_table_names()
     assert "judge_mode" in {c["name"] for c in insp.get_columns("problem")}
     assert "is_sample" in {c["name"] for c in insp.get_columns("testcase")}
     assert "join_code" in {c["name"] for c in insp.get_columns("team")}
@@ -51,7 +52,12 @@ def test_upgrade_legacy_db_keeps_data(tmp_path):
         assert len(conn.execute(text("SELECT join_code FROM team")).scalar()) == 8
         # 既存の提出が外部キーの連鎖削除で消えていない
         assert conn.execute(text("SELECT count(*) FROM submission")).scalar() == 1
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0006"
+        # 後から追加した機能は、既存のコンテストでは全て「使わない」設定になる
+        assert conn.execute(text(
+            "SELECT freeze_minutes, revealed_at, practice_open, max_team_size FROM contest"
+        )).one() == (0, None, 0, 0)
+        assert conn.execute(text("SELECT editorial FROM problem")).scalar() == ""
         # 既存の問題・チームは最初のコンテストに入る
         assert conn.execute(text("SELECT contest_id FROM problem")).scalar() == 1
         assert conn.execute(text("SELECT contest_id FROM team")).scalar() == 1

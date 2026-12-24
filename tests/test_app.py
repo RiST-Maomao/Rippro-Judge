@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app import config
 from app.db import SessionLocal
 from app.main import app
 from app.models import AC, CE, WA, Contest, Problem, Submission, Team, TeamMember, Testcase
@@ -248,11 +249,13 @@ def test_samples_and_images(admin):
         ("files", ("sample_2.in", b"5 5\n")), ("files", ("sample_2.out", b"10\n")),
         ("files", ("big.in", b"7 8\n")), ("files", ("big.out", b"15\n")),
     ])
-    # 画像のアップロード（画像でないファイルは拒否）
+    # 画像のアップロード（画像でないファイルと大きすぎる画像は拒否）
     r = admin.post(f"/admin/problems/{pid}/assets", files=[
         ("files", ("fig.png", PNG_1PX, "image/png")), ("files", ("evil.svg", b"<svg onload=alert(1)>", "image/svg+xml")),
+        ("files", ("huge.png", PNG_1PX + bytes(2 * 1024 * 1024), "image/png")),
     ])
     assert "1 個の画像を登録しました" in r.text and "evil.svg" in r.text
+    assert "huge.png: 2MB を超えるため登録できません" in r.text
 
     page = admin.get(f"/problems/{pid}").text
     assert f'src="/problems/{pid}/assets/fig.png"' in page
@@ -274,6 +277,24 @@ def test_samples_and_images(admin):
         case_id = db.scalars(select(Testcase.id).where(Testcase.problem_id == pid, Testcase.name == "sample1")).one()
     admin.post(f"/admin/problems/{pid}/testcases/{case_id}/toggle_sample")
     assert "入力例 2" not in admin.get(f"/problems/{pid}").text
+
+
+def test_submit_by_file(admin):
+    cid = new_contest(admin, "ファイル提出")
+    pid = new_problem(admin, cid, "A")
+    gina = user_client("gina@example.com", "Gina")
+    create_team(gina, cid, "ファイルチーム")
+
+    def send(data):
+        return gina.post(
+            "/submit", data={"problem_id": str(pid), "language": "cpp"}, files={"source_file": ("main.cpp", data)},
+        )
+
+    # 先頭の BOM と改行コードは整えて保存する
+    assert "/submissions/" in str(send(b"\xef\xbb\xbfint main() {\r\n}\r\n").url)
+    assert "ソースコードが大きすぎます" in send(b"/" * (config.MAX_SOURCE_BYTES + 1)).text
+    with SessionLocal() as db:
+        assert db.scalars(select(Submission.source).where(Submission.problem_id == pid)).all() == ["int main() {\n}\n"]
 
 
 def test_api_requires_login():

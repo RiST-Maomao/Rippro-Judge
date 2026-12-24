@@ -49,6 +49,14 @@ class Contest(Base):
     penalty_minutes: Mapped[int] = mapped_column(Integer, default=5)
     # 参加者のコンテスト一覧に表示するか（準備中のコンテストは非公開にしておく）
     visible: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 終了の何分前から順位表を凍結するか（0 なら凍結しない）
+    freeze_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    # 凍結した順位表の最終結果を公開した時刻（contest.is_frozen を参照）
+    revealed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # 終了後も練習としての提出を受け付けるか（順位表には反映しない）
+    practice_open: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 1 チームの人数の上限（0 なら制限なし）
+    max_team_size: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow, nullable=True)
 
     problems: Mapped[list[Problem]] = relationship(
@@ -124,6 +132,7 @@ class Problem(Base):
     label: Mapped[str] = mapped_column(String(16))  # A, B, C ...
     title: Mapped[str] = mapped_column(String(200))
     statement: Mapped[str] = mapped_column(Text, default="")
+    editorial: Mapped[str] = mapped_column(Text, default="")  # 解説（Markdown）。コンテスト終了後に公開する
     points: Mapped[int] = mapped_column(Integer, default=100)
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
@@ -221,3 +230,29 @@ class SubmissionResult(Base):
     memory_kb: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     submission: Mapped[Submission] = relationship(back_populates="results")
+
+
+class Clarification(Base):
+    """運営からのお知らせ（team_id が無いもの）と、チームからの質問。"""
+
+    __tablename__ = "clarification"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contest_id: Mapped[int] = mapped_column(ForeignKey("contest.id", ondelete="CASCADE"), index=True)
+    # どの問題についてか（コンテスト全体のことなら None）
+    problem_id: Mapped[int | None] = mapped_column(
+        ForeignKey("problem.id", ondelete="SET NULL"), nullable=True
+    )
+    team_id: Mapped[int | None] = mapped_column(ForeignKey("team.id", ondelete="CASCADE"), nullable=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text, default="")
+    # 全員に見せるか（お知らせは常に True。質問は回答するときに選ぶ）
+    is_public: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # お知らせを出した時刻、または質問に回答した時刻（未回答なら None）。未読の判定に使う
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    problem: Mapped[Problem | None] = relationship()
+    team: Mapped[Team | None] = relationship()
+    user: Mapped[User | None] = relationship()

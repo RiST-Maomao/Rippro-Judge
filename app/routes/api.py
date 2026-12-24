@@ -1,4 +1,4 @@
-"""ブラウザの JavaScript から呼ぶ API: エディタの構文チェックとコードテスト。"""
+"""ブラウザの JavaScript から呼ぶ API: エディタの構文チェックとコードテスト、残り時間と通知の更新。"""
 from __future__ import annotations
 
 import threading
@@ -10,14 +10,15 @@ from pydantic import BaseModel
 
 from .. import config
 from ..auth import current_user, is_admin
-from ..contest import can_view_problems
+from ..contest import can_see_contest, can_view_problems, team_of
 from ..db import SessionLocal
 from ..judge.checker import JudgeSpec
 from ..judge.codetest import run_tests, syntax_check
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
 from ..judge.worker import natural_key
-from ..models import Problem
+from ..models import Contest, Problem
+from ..web import contest_status
 
 router = APIRouter(prefix="/api")
 
@@ -41,6 +42,18 @@ def _requester_key(request: Request) -> str | None:
 
 def _error(message: str, status_code: int = 400) -> JSONResponse:
     return JSONResponse({"status": "error", "message": message}, status_code=status_code)
+
+
+@router.get("/contests/{contest_id}/status")
+def api_contest_status(contest_id: int, request: Request):
+    """開いたままのページが、残り時間（時刻の変更を含む）と新しいお知らせ・質問を知るための API。"""
+    with SessionLocal() as db:
+        contest = db.get(Contest, contest_id)
+        admin = is_admin(request)
+        if not can_see_contest(contest, admin):
+            return _error("コンテストが見つかりません。", 404)
+        team = team_of(db, current_user(request, db), contest.id)
+        return contest_status(db, contest, team, admin)
 
 
 class SyntaxCheckRequest(BaseModel):

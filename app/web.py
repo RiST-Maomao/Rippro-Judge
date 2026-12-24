@@ -9,12 +9,13 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from .auth import current_user, is_admin
-from .contest import PHASE_LABELS, contest_phase, team_of
+from .clarifications import published_times, unanswered_counts
+from .contest import BEFORE, PHASE_LABELS, RUNNING, contest_phase, is_practice, team_of
 from .judge.checker import JUDGE_MODES
 from .judge.languages import LANGUAGES
-from .models import PENDING_STATUSES
+from .models import PENDING_STATUSES, Contest, Team
 from .statement import render_statement
-from .timeutil import fmt_elapsed, fmt_jst, to_input_value, utcnow
+from .timeutil import fmt_elapsed, fmt_jst, to_epoch_ms, to_input_value, utcnow
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.filters["jst"] = fmt_jst
@@ -24,6 +25,7 @@ templates.env.filters["statement"] = render_statement
 templates.env.globals["PENDING_STATUSES"] = PENDING_STATUSES
 templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
 templates.env.globals["phase_of"] = contest_phase
+templates.env.globals["is_practice"] = is_practice
 templates.env.globals["LANGUAGES"] = LANGUAGES
 templates.env.globals["JUDGE_MODES"] = JUDGE_MODES
 
@@ -73,15 +75,32 @@ def redirect(url: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=303)
 
 
+def contest_status(db: Session, contest: Contest, team: Team | None, admin: bool) -> dict:
+    """残り時間と通知の表示に使う情報。ページに埋め込み、開いている間は contest.js が API から取り直す。"""
+    phase = contest_phase(contest)
+    target = {BEFORE: contest.start_at, RUNNING: contest.end_at}.get(phase)
+    return {
+        "phase": phase,
+        "now": to_epoch_ms(utcnow()),
+        "target": to_epoch_ms(target),  # 開始前なら開始時刻、開催中なら終了時刻
+        # 参加者には届いたお知らせ・回答の時刻を、管理者には未回答の質問の数を渡す
+        "published": [] if admin else [to_epoch_ms(t) for t in published_times(db, contest, team)],
+        "unanswered": unanswered_counts(db).get(contest.id, 0) if admin else None,
+    }
+
+
 def render(request: Request, db: Session, template: str, status_code: int = 200, *, contest=None, **ctx):
     """テンプレートを描画する。contest を渡すと、そのコンテストのナビゲーションとチームを表示する。"""
     user = current_user(request, db)
+    admin = is_admin(request)
+    team = team_of(db, user, contest.id) if contest is not None else None
     base = {
         "contest": contest,
         "phase": contest_phase(contest) if contest is not None else None,
+        "contest_status": contest_status(db, contest, team, admin) if contest is not None else None,
         "user": user,
-        "team": team_of(db, user, contest.id) if contest is not None else None,
-        "is_admin": is_admin(request),
+        "team": team,
+        "is_admin": admin,
         "flashes": request.session.pop("flash", []),
         "now": utcnow(),
     }

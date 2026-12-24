@@ -1,3 +1,19 @@
 {% macro verdict(status) -%}
 <span class="verdict v-{{ status|lower }}" title="{{ {'AC':'正解','WA':'不正解','CE':'コンパイルエラー','RE':'実行時エラー','TLE':'実行時間超過','MLE':'メモリ超過','IE':'内部エラー','WJ':'ジャッジ待ち','JUDGING':'ジャッジ中'}.get(status, status) }}">{{ 'WJ' if status == 'JUDGING' else status }}</span>
 {%- endmacro %}
+
+{# お知らせ・質問の 1 件。{% call %} で使うと、中身を末尾に表示する（管理画面の回答欄など） #}
+{% macro clarification(c, mine=False, show_team=False, show_problem=False) -%}
+<article class="card clar">
+  <p class="clar-head">
+    {% if c.team_id is none %}<span class="badge badge-notice">お知らせ</span>{% else %}<span class="badge">{{ "あなたのチームの質問" if mine else "質問" }}</span>{% endif %}
+    {% if c.problem and show_problem %}<strong>{{ c.problem.label }} - {{ c.problem.title }}</strong>{% endif %}
+    <span class="muted small">{{ (c.published_at or c.created_at)|jst("%m/%d %H:%M") }}</span>
+    {% if show_team and c.team %}<span class="muted small">{{ c.team.name }}{% if c.user %}（{{ c.user.name }}）{% endif %}{% if c.published_at %} · {{ "全員に公開" if c.is_public else "このチームにだけ回答" }}{% endif %}</span>{% endif %}
+  </p>
+  <div class="clar-body">{{ c.body|urlize(target="_blank") }}</div>
+  {% if c.answer %}<div class="clar-answer"><strong>回答</strong><div class="clar-body">{{ c.answer|urlize(target="_blank") }}</div></div>
+  {% elif mine %}<p class="muted small">回答を待っています。</p>{% endif %}
+  {% if caller %}{{ caller() }}{% endif %}
+</article>
+{%- endmacro %}

@@ -7,6 +7,7 @@
   <a href="/admin/contests/{{ contest.id }}">設定・問題</a>
   <a href="/admin/contests/{{ contest.id }}/teams">チーム（{{ team_count }}）</a>
   <a href="/admin/contests/{{ contest.id }}/submissions">全ての提出（{{ submission_count }}）</a>
+  <a href="/admin/contests/{{ contest.id }}/clarifications">お知らせ・質問（未回答 {{ contest_status.unanswered }}）</a>
   <a href="/contests/{{ contest.id }}">参加者画面 →</a>
 </nav>
 
@@ -17,12 +18,18 @@
     <label>開始時刻（JST）<input type="datetime-local" name="start_at" value="{{ contest.start_at|input_dt }}"></label>
     <label>終了時刻（JST・空欄なら終了なし）<input type="datetime-local" name="end_at" value="{{ contest.end_at|input_dt }}"></label>
     <label>ペナルティ（誤答 1 回あたりの分数）<input type="number" name="penalty_minutes" value="{{ contest.penalty_minutes }}" min="0" max="1000" required></label>
-    <label class="check"><input type="checkbox" name="visible" {{ 'checked' if contest.visible }}> 参加者に公開する（コンテスト一覧に表示）</label>
-    <label class="check"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> チームの作成・参加を受け付ける</label>
+    <label>順位表の凍結（終了の何分前から。0 なら凍結しない）<input type="number" name="freeze_minutes" value="{{ contest.freeze_minutes }}" min="0" max="1000" required></label>
+    <label>チームの人数の上限（0 なら制限なし）<input type="number" name="max_team_size" value="{{ contest.max_team_size }}" min="0" max="100" required></label>
+    <div class="checks">
+      <label class="check"><input type="checkbox" name="visible" {{ 'checked' if contest.visible }}> 参加者に公開する（コンテスト一覧に表示）</label>
+      <label class="check"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> チームの作成・参加を受け付ける</label>
+      <label class="check"><input type="checkbox" name="practice_open" {{ 'checked' if contest.practice_open }}> 終了後も練習として提出を受け付ける</label>
+    </div>
     <div class="span2"><button class="btn" type="submit">保存</button>
       <span class="muted">現在: {{ PHASE_LABELS[phase] }}</span></div>
   </form>
   <p class="muted small">開始前は参加者に問題が公開されません。非公開のコンテストは参加者には見えません。管理者は開始前や非公開でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
+  <p class="muted small">凍結した順位表は、終了後に<a href="/contests/{{ contest.id }}/standings">順位表</a>の「結果を公開する」を押すまで凍結されたままです。終了後の練習提出は順位表に反映されません。</p>
 </section>
 
 <section class="card">

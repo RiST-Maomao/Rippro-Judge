@@ -7,10 +7,12 @@
   - タイム = 最後に AC した時刻（開始からの経過秒）+ ペナルティ分 × AC した問題の誤答数の合計
     （AC していない問題の誤答はペナルティにならない）
   - 順位は「合計点の降順 → タイムの昇順」。
+  - 凍結中は、凍結後の提出を回数だけ数えて結果は使わない（hide_after）。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,6 +27,7 @@ class Cell:
     elapsed: float | None = None  # 開始から AC までの秒数
     wrong: int = 0  # AC 前の誤答数（AC していなければ現時点までの誤答数）
     pending: bool = False
+    hidden: int = 0  # 凍結後の提出数（結果は見せない）
 
 
 @dataclass
@@ -49,11 +52,17 @@ class Row:
         return self.last_ac + self.penalty_seconds
 
 
-def compute_standings(db: Session, contest: Contest) -> tuple[list[Problem], list[Row]]:
+def compute_standings(
+    db: Session, contest: Contest, hide_after: datetime | None = None,
+) -> tuple[list[Problem], list[Row]]:
+    """順位表を計算する。hide_after を渡すと、その時刻以降の提出の結果を伏せる（凍結）。"""
     problems = list_problems(db, contest.id)
     points = {p.id: p.points for p in problems}
     penalty_sec = max(0, contest.penalty_minutes or 0) * 60
-    teams = list(db.scalars(select(Team).where(Team.contest_id == contest.id).order_by(Team.id)))
+    team_q = select(Team).where(Team.contest_id == contest.id).order_by(Team.id)
+    if contest.end_at is not None:  # 終了後に練習のために作られたチームは載せない
+        team_q = team_q.where(Team.created_at < contest.end_at)
+    teams = list(db.scalars(team_q))
     rows = {t.id: Row(team=t, cells={p.id: Cell() for p in problems}) for t in teams}
 
     q = select(
@@ -73,7 +82,9 @@ def compute_standings(db: Session, contest: Contest) -> tuple[list[Problem], lis
         cell = row.cells[problem_id]
         if cell.solved:
             continue
-        if status in PENDING_STATUSES:
+        if hide_after is not None and submitted_at >= hide_after:
+            cell.hidden += 1
+        elif status in PENDING_STATUSES:
             cell.pending = True
         elif status == AC:
             cell.solved = True

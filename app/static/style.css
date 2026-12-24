@@ -120,6 +120,7 @@ tr.solved td { background: #f3fbf5; }
 .standings th.cell-h, .standings td.cell { text-align: center; min-width: 64px; }
 .standings td.cell.ac { background: var(--ac-bg); }
 .standings td.cell.wa { background: var(--ng-bg); }
+.standings td.cell.frozen { background: #e8effd; }
 .standings .pts { color: var(--ac); font-weight: 700; }
 .standings .wrong { color: var(--ng); font-size: .85rem; }
 .standings .score { font-weight: 700; font-size: 1.05rem; }
@@ -191,3 +192,34 @@ tr.solved td { background: #f3fbf5; }
 .badge { display: inline-block; padding: .05em .5em; border-radius: 999px; font-size: .75rem; background: #eef0f3; color: var(--muted); font-weight: 600; vertical-align: middle; }
 .badge-on { background: #e6f4ea; color: var(--ac); }
 .contest-list td { vertical-align: middle; }
+
+/* ---------- 残り時間・お知らせ・質問 ---------- */
+.timer { white-space: nowrap; font-size: .9rem; color: var(--muted); }
+.timer strong { font-size: 1.05rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.timer-urgent, .timer-urgent strong { color: #b42318; }
+.count-badge { display: inline-block; min-width: 1.5em; padding: 0 .4em; border-radius: 99px; background: var(--primary); color: #fff; font-size: .75rem; font-weight: 700; text-align: center; vertical-align: middle; }
+[hidden].count-badge, [hidden].timer { display: none; }
+@media (max-width: 900px) { /* 狭い画面では、残り時間と名前を上の段、メニューを下の段に分ける */
+  .topbar-inner { gap: 6px 16px; padding-top: 8px; padding-bottom: 8px; }
+  .nav { order: 1; flex: 1 0 100%; gap: 4px 16px; }
+}
+.toast { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: center; max-width: calc(100vw - 32px); padding: 12px 16px; border-radius: 8px; border: 1px solid var(--primary); background: #fff; box-shadow: 0 6px 24px rgb(0 0 0 / .18); font-weight: 600; }
+.badge-notice { background: #fbe4ea; color: var(--primary); }
+.clar { padding: 12px 18px; margin: 12px 0; }
+.clar-head { margin: 0 0 .4rem; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .7rem; }
+.clar-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.clar-answer { margin-top: .6rem; padding: .5rem .9rem; border-left: 3px solid var(--primary); background: #f8f9fa; }
+.card .clar { border-width: 1px 0 0; border-radius: 0; padding: 12px 0 0; }
+.ask summary { cursor: pointer; font-weight: 600; }
+.ask .form { margin-top: 12px; }
+.answer-form { margin-top: .6rem; }
+.actions-left .check { flex-direction: row; align-items: center; }
+a.team-name { color: var(--text); text-decoration: none; }
+a.team-name:hover { color: var(--primary); }
+.standings-admin { margin: 0 0 12px; }
+.checks { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
+.page-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; }
+.source-head { margin: 1.2em 0 .6em; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.copy-form { max-width: 560px; }
+.copy-form select { flex: 1; min-width: 0; }

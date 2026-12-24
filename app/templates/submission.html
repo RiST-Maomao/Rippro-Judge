@@ -7,7 +7,7 @@
 {% block content %}
 <h1>提出 #{{ sub.id }} {{ verdict(sub.status) }}</h1>
 <table class="table kv">
-  <tr><th>提出時刻</th><td>{{ sub.submitted_at|jst }}</td></tr>
+  <tr><th>提出時刻</th><td>{{ sub.submitted_at|jst }}{% if is_practice(contest, sub) %} <span class="badge">練習</span> <span class="muted small">コンテスト終了後の提出のため、順位表には反映されません</span>{% endif %}</td></tr>
   <tr><th>問題</th><td><a href="/problems/{{ sub.problem.id }}">{{ sub.problem.label }} - {{ sub.problem.title }}</a></td></tr>
   <tr><th>チーム</th><td>{{ sub.team.name }}{% if sub.user %} <span class="muted">（提出者: {{ sub.user.name }}）</span>{% endif %}</td></tr>
   <tr><th>言語</th><td>{{ LANGUAGES[sub.language].label if sub.language in LANGUAGES else sub.language }}</td></tr>
@@ -42,6 +42,13 @@
 {% endif %}
 {% endif %}
 
-<h2>ソースコード</h2>
-<pre class="code-block">{{ sub.source }}</pre>
+<div class="card-head source-head">
+  <h2>ソースコード</h2>
+  <span class="page-actions">
+    {% if team and team.id == sub.team_id and can_resubmit %}<a class="btn btn-small" href="/problems/{{ sub.problem_id }}?from={{ sub.id }}#submit-form">このコードを編集して再提出</a>{% endif %}
+    <button type="button" class="btn btn-small btn-ghost" data-copy-target="source-code">コピー</button>
+  </span>
+</div>
+<pre class="code-block" id="source-code">{{ sub.source }}</pre>
 {% endblock %}
+{% block scripts %}<script src="{{ static_url("common.js") }}"></script>{% endblock %}

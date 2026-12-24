@@ -1,27 +1,32 @@
-"""参加者向けの画面: コンテスト一覧・コンテストのトップ・問題・提出・順位表。
+"""参加者向けの画面: コンテスト一覧・コンテストのトップ・問題・解説・提出・お知らせと質問・順位表。
 
 URL はコンテストごとに /contests/{id}/... に分かれる。問題・提出はコンテストをまたいで一意な id を持つので
 /problems/{id} と /submissions/{id} のまま（所属コンテストは問題から分かる）。
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config
 from ..auth import current_user, is_admin
+from ..clarifications import announcements, pick_problem, visible_clarifications
 from ..contest import (
-    can_see_contest, can_submit, can_view_problems, group_contests, list_contests, list_problems, team_of,
+    ENDED, can_see_contest, can_submit, can_view_editorial, can_view_problems, contest_phase, freeze_time,
+    group_contests, is_frozen, list_contests, list_problems, team_of,
 )
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.worker import natural_key, worker
-from ..models import AC, Contest, Problem, ProblemAsset, Submission, TeamMember, Testcase
+from ..models import AC, Clarification, Contest, Problem, ProblemAsset, Submission, TeamMember, Testcase
 from ..standings import compute_standings
 from ..web import flash, redirect, render
 
 router = APIRouter()
+
+HOME_ANNOUNCEMENTS = 3  # コンテストのトップに表示するお知らせの数
+MAX_QUESTION_CHARS = 2000
 
 
 # ---------- コンテスト一覧・トップ ----------
@@ -42,7 +47,9 @@ def get_visible_contest(db: Session, request: Request, contest_id: int) -> Conte
 @router.get("/contests/{contest_id}")
 def contest_top(contest_id: int, request: Request, db: Session = Depends(get_db)):
     contest = get_visible_contest(db, request, contest_id)
-    return render(request, db, "home.html", contest=contest)
+    return render(
+        request, db, "home.html", contest=contest, announcements=announcements(db, contest, HOME_ANNOUNCEMENTS),
+    )
 
 
 def _legacy_redirect(request: Request, db: Session, path: str):
@@ -75,15 +82,15 @@ def legacy_standings(request: Request, db: Session = Depends(get_db)):
 
 # ---------- 問題 ----------
 
-def _require_team(request: Request, db: Session, contest: Contest):
-    """提出にはログインとそのコンテストのチームへの所属が必要。(user, team, リダイレクト) を返す。"""
+def _require_team(request: Request, db: Session, contest: Contest, action: str = "提出する"):
+    """提出や質問にはログインとそのコンテストのチームへの所属が必要。(user, team, リダイレクト) を返す。"""
     user = current_user(request, db)
     if user is None:
-        flash(request, "提出するにはログインしてください。", "warn")
+        flash(request, f"{action}にはログインしてください。", "warn")
         return None, None, redirect("/login")
     team = team_of(db, user, contest.id)
     if team is None:
-        flash(request, "提出するにはこのコンテストでチームを作成するか、チームに参加してください。", "warn")
+        flash(request, f"{action}にはこのコンテストでチームを作成するか、チームに参加してください。", "warn")
         return user, None, redirect(f"/contests/{contest.id}")
     return user, team, None
 
@@ -111,6 +118,7 @@ def problems(contest_id: int, request: Request, db: Session = Depends(get_db)):
     return render(
         request, db, "problems.html", contest=contest,
         problems=list_problems(db, contest.id), solved=_solved_ids(db, team),
+        show_editorial=can_view_editorial(contest, is_admin(request)),
     )
 
 
@@ -121,13 +129,41 @@ def _get_problem(db: Session, request: Request, problem_id: int) -> Problem:
     return problem
 
 
+def _can_see_submission(request: Request, db: Session, sub: Submission) -> bool:
+    """提出を見られるのは、提出したチームのメンバーと管理者だけ。"""
+    if is_admin(request):
+        return True
+    user = current_user(request, db)
+    return user is not None and db.scalars(
+        select(TeamMember.id).where(TeamMember.team_id == sub.team_id, TeamMember.user_id == user.id)
+    ).first() is not None
+
+
 @router.get("/problems/{problem_id}")
-def problem_detail(problem_id: int, request: Request, db: Session = Depends(get_db)):
+def problem_detail(
+    problem_id: int, request: Request, from_id: int | None = Query(None, alias="from"), db: Session = Depends(get_db),
+):
+    """問題ページ。?from=提出番号 を付けると、その提出のコードをエディタに入れた状態で開く。"""
     problem = _get_problem(db, request, problem_id)
-    if r := _guard_problems(request, problem.contest):
+    contest = problem.contest
+    if r := _guard_problems(request, contest):
         return r
+    from_sub = db.get(Submission, from_id) if from_id is not None else None
+    if from_sub is not None and (from_sub.problem_id != problem.id or not _can_see_submission(request, db, from_sub)):
+        from_sub = None
     samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
-    return render(request, db, "problem.html", contest=problem.contest, problem=problem, samples=samples)
+    return render(
+        request, db, "problem.html", contest=contest, problem=problem, samples=samples, from_sub=from_sub,
+        show_editorial=can_view_editorial(contest, is_admin(request)),
+    )
+
+
+@router.get("/problems/{problem_id}/editorial")
+def problem_editorial(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    problem = _get_problem(db, request, problem_id)
+    if not problem.editorial.strip() or not can_view_editorial(problem.contest, is_admin(request)):
+        raise HTTPException(404)
+    return render(request, db, "editorial.html", contest=problem.contest, problem=problem)
 
 
 @router.get("/problems/{problem_id}/samples/{case_id}/{kind}.txt")
@@ -154,6 +190,10 @@ def problem_asset(problem_id: int, name: str, request: Request, db: Session = De
     ).first()
     if asset is None:
         raise HTTPException(404)
+    # 解説にだけ使う画像は、解説と同じくコンテストが終わるまで見せない
+    editorial_only = name in problem.editorial and name not in problem.statement
+    if editorial_only and not can_view_editorial(problem.contest, is_admin(request)):
+        raise HTTPException(404)
     return Response(
         asset.data,
         media_type=asset.content_type,
@@ -178,7 +218,7 @@ def submit_form(contest_id: int, request: Request, problem_id: int | None = None
 
 
 @router.post("/submit")
-async def submit(
+def submit(
     request: Request,
     problem_id: int = Form(...),
     language: str = Form(DEFAULT_LANGUAGE),
@@ -199,7 +239,7 @@ async def submit(
         return redirect(f"/contests/{contest.id}/submit")
 
     if source_file is not None and source_file.filename:
-        raw = await source_file.read(config.MAX_SOURCE_BYTES + 1)
+        raw = source_file.file.read(config.MAX_SOURCE_BYTES + 1)
         source = raw.decode("utf-8", errors="replace").lstrip("\ufeff")
     source = source.replace("\r\n", "\n")
 
@@ -240,22 +280,67 @@ def my_submissions(contest_id: int, request: Request, db: Session = Depends(get_
 @router.get("/submissions/{submission_id}")
 def submission_detail(submission_id: int, request: Request, db: Session = Depends(get_db)):
     sub = db.get(Submission, submission_id)
-    if sub is None:
+    if sub is None or not _can_see_submission(request, db, sub):
         raise HTTPException(404)
-    if not is_admin(request):
-        user = current_user(request, db)
-        member = user is not None and db.scalars(
-            select(TeamMember.id).where(TeamMember.team_id == sub.team_id, TeamMember.user_id == user.id)
-        ).first()
-        if not member:
-            raise HTTPException(404)
-    return render(request, db, "submission.html", contest=sub.problem.contest, sub=sub)
+    contest = sub.problem.contest
+    return render(
+        request, db, "submission.html", contest=contest, sub=sub, can_resubmit=can_submit(contest, is_admin(request)),
+    )
+
+
+# ---------- お知らせ・質問 ----------
+
+@router.get("/contests/{contest_id}/clarifications")
+def clarifications(contest_id: int, request: Request, problem_id: str = "", db: Session = Depends(get_db)):
+    contest = get_visible_contest(db, request, contest_id)
+    team = team_of(db, current_user(request, db), contest.id)
+    # 開始前は問題の数や名前が分からないよう、問題の選択肢と問題名を出さない
+    visible = can_view_problems(contest, is_admin(request))
+    return render(
+        request, db, "clarifications.html", contest=contest, items=visible_clarifications(db, contest, team),
+        problems=list_problems(db, contest.id) if visible else [], selected=problem_id,
+        max_chars=MAX_QUESTION_CHARS,
+    )
+
+
+@router.post("/contests/{contest_id}/clarifications")
+def ask_question(
+    contest_id: int, request: Request, body: str = Form(""), problem_id: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    contest = get_visible_contest(db, request, contest_id)
+    user, team, r = _require_team(request, db, contest, "質問する")
+    if r:
+        return r
+    back = redirect(f"/contests/{contest.id}/clarifications")
+    body = body.replace("\r\n", "\n").strip()
+    if contest_phase(contest) == ENDED:
+        flash(request, "コンテストが終了したため、質問は受け付けていません。", "error")
+        return back
+    if not body or len(body) > MAX_QUESTION_CHARS:
+        flash(request, f"質問は 1〜{MAX_QUESTION_CHARS} 文字で入力してください。", "error")
+        return back
+    problem = pick_problem(db, contest, problem_id) if can_view_problems(contest, is_admin(request)) else None
+    db.add(Clarification(
+        contest_id=contest.id, problem_id=problem.id if problem else None, team_id=team.id, user_id=user.id, body=body,
+    ))
+    db.commit()
+    flash(request, "質問を送りました。回答が届くと画面でお知らせします。", "success")
+    return back
 
 
 # ---------- 順位表 ----------
 
 @router.get("/contests/{contest_id}/standings")
-def standings(contest_id: int, request: Request, db: Session = Depends(get_db)):
+def standings(contest_id: int, request: Request, live: bool = False, db: Session = Depends(get_db)):
+    """順位表。凍結中は管理者にも参加者と同じものを出し、?live=1 のときだけ最新の結果を見せる
+    （会場のスクリーンに映していて、うっかり結果が見えてしまわないように）。"""
     contest = get_visible_contest(db, request, contest_id)
-    problems, rows = compute_standings(db, contest)
-    return render(request, db, "standings.html", contest=contest, problems=problems, rows=rows)
+    frozen = is_frozen(contest)
+    live = live and frozen and is_admin(request)
+    freeze_at = freeze_time(contest)
+    problems, rows = compute_standings(db, contest, hide_after=freeze_at if frozen and not live else None)
+    return render(
+        request, db, "standings.html", contest=contest, problems=problems, rows=rows,
+        frozen=frozen, live=live, freeze_at=freeze_at,
+    )

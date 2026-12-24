@@ -18,7 +18,8 @@
       <tr>
         <td><strong>{{ c.name }}</strong></td>
         <td>{% if c.visible %}<span class="badge badge-on">公開</span>{% else %}<span class="badge">非公開</span>{% endif %}
-          <span class="muted small">{{ PHASE_LABELS[phase_of(c)] }}</span></td>
+          <span class="muted small">{{ PHASE_LABELS[phase_of(c)] }}</span>
+          {% if unanswered.get(c.id) %}<br><a class="small danger" href="/admin/contests/{{ c.id }}/clarifications">未回答の質問 {{ unanswered[c.id] }} 件</a>{% endif %}</td>
         <td>{{ c.start_at|jst("%Y-%m-%d %H:%M") or "未定" }}</td>
         <td>{{ c.end_at|jst("%Y-%m-%d %H:%M") or "—" }}</td>
         <td class="num">{{ problem_counts.get(c.id, 0) }}</td>

@@ -1,4 +1,14 @@
+{% set closed = phase == "ended" and not contest.practice_open and not is_admin %}
+{% if closed %}
+<p class="flash flash-warn">コンテストは終了したため提出できません。サンプルや自由入力での実行はできます。</p>
+{% elif phase == "ended" %}
+<p class="flash flash-info">コンテストは終了しました。ここからの提出は練習として採点され、順位表には反映されません。</p>
+{% endif %}
 <form method="post" action="/submit" enctype="multipart/form-data" class="form" id="submit-form">
+  {% if from_sub %}
+  <p class="flash flash-info" data-from-submission>提出 #{{ from_sub.id }} のコードを読み込みました。
+    <button type="button" class="link" data-restore-draft hidden>書きかけだったコードに戻す</button></p>
+  {% endif %}
   {% if problems is defined %}
   <label>問題
     <select name="problem_id" required>
@@ -12,7 +22,7 @@
   {% endif %}
   <label>言語
     <select name="language">
-      {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" data-monaco="{{ lang.monaco }}" data-template="{{ lang.template }}" data-syntax="{{ '1' if lang.syntax_check_cmd else '' }}">{{ lang.label }}</option>{% endfor %}
+      {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" {{ 'selected' if from_sub and from_sub.language == lang.key }} data-monaco="{{ lang.monaco }}" data-template="{{ lang.template }}" data-syntax="{{ '1' if lang.syntax_check_cmd else '' }}">{{ lang.label }}</option>{% endfor %}
     </select>
   </label>
   <div class="field">
@@ -27,7 +37,7 @@
   {% if "java" in LANGUAGES %}<p class="muted small">Java はクラス名を <code>Main</code> にしてください。</p>{% endif %}
 
   <div class="actions-left">
-    <button class="btn" type="submit">提出する</button>
+    <button class="btn" type="submit" {{ 'disabled' if closed }}>提出する</button>
     <button class="btn btn-ghost" type="button" data-run-samples>▶ サンプルを全部試す</button>
     <button class="btn btn-ghost" type="button" data-toggle-custom>自由入力で実行</button>
   </div>

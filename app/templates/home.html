@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import clarification %}
+{% block head %}{% if announcements %}{% include "_katex.html" %}{% endif %}{% endblock %}
+{% block timer %}{% endblock %}{# このページには大きい残り時間があるので、上部には出さない #}
 {% block content %}
 <section class="hero">
   <h1>{{ contest.name }}</h1>
@@ -7,10 +10,8 @@
     <dt>開始</dt><dd>{{ contest.start_at|jst("%Y-%m-%d %H:%M") or "未定" }}</dd>
     <dt>終了</dt><dd>{{ contest.end_at|jst("%Y-%m-%d %H:%M") or "未定" }}</dd>
   </dl>
-  {% if phase == "before" %}
-    <p class="countdown">開始まで <strong id="countdown" data-target="{{ contest.start_at.isoformat() }}Z">--:--:--</strong></p>
-  {% elif phase == "running" and contest.end_at %}
-    <p class="countdown">終了まで <strong id="countdown" data-target="{{ contest.end_at.isoformat() }}Z">--:--:--</strong></p>
+  {% if contest_status.target %}
+    <p class="countdown">{{ "開始まで" if phase == "before" else "終了まで" }} <strong data-countdown data-reload-at-target>--:--:--</strong></p>
   {% endif %}
   <div class="actions">
     {% if phase in ("running", "ended") or is_admin %}<a class="btn" href="/contests/{{ contest.id }}/problems">コンテスト画面へ</a>{% endif %}
@@ -20,13 +21,20 @@
   {% if not contest.visible %}<p class="flash flash-warn">このコンテストは非公開です（管理者にだけ表示されています）。</p>{% endif %}
 </section>
 
+{% if announcements %}
+<section class="card" data-math>
+  <div class="card-head"><h2>お知らせ</h2><a class="small" href="/contests/{{ contest.id }}/clarifications">すべてのお知らせ・質問</a></div>
+  {% for c in announcements %}{{ clarification(c, show_problem=phase in ("running", "ended") or is_admin) }}{% endfor %}
+</section>
+{% endif %}
+
 {% if user %}
 <section class="card">
   <h2>チーム</h2>
   {% if team %}
     <p>あなたは <strong>{{ team.name }}</strong> に所属しています。</p>
     <table class="table kv">
-      <tr><th>メンバー</th><td>{% for m in team.members %}{{ m.name }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
+      <tr><th>メンバー{% if contest.max_team_size %}<br><small class="muted">最大 {{ contest.max_team_size }} 人</small>{% endif %}</th><td>{% for m in team.members %}{{ m.name }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
       <tr><th>招待コード</th><td><code class="join-code">{{ team.join_code }}</code>
         <span class="muted small">チームメンバーにだけ伝えてください</span></td></tr>
     </table>
@@ -36,7 +44,7 @@
     </form>
     {% endif %}
   {% elif contest.registration_open %}
-    <p>このコンテストで提出するにはチームに所属する必要があります。チームを作成するか、メンバーから招待コードを聞いて参加してください（1 人でも参加できます）。</p>
+    <p>このコンテストで提出するにはチームに所属する必要があります。チームを作成するか、メンバーから招待コードを聞いて参加してください（1 人でも参加できます{% if contest.max_team_size %}。1 チーム最大 {{ contest.max_team_size }} 人{% endif %}）。</p>
     <div class="grid2">
       <form method="post" action="/contests/{{ contest.id }}/team/create" class="form card-inner">
         <h3>チームを作成</h3>
@@ -64,24 +72,9 @@
     <li>順位は「合計点が高い順」、同点なら「タイムが短い順」です。</li>
     <li>タイム = 最後に AC した時刻（開始からの経過時間）＋ ペナルティ {{ contest.penalty_minutes }} 分 × AC した問題での誤答数</li>
     <li>誤答として数えるのは WA / RE / TLE / MLE です。CE（コンパイルエラー）はペナルティになりません。</li>
+    {% if contest.freeze_minutes and contest.end_at %}<li>終了の {{ contest.freeze_minutes }} 分前から順位表を凍結します。最終結果は終了後に運営が発表します。</li>{% endif %}
+    {% if contest.practice_open and contest.end_at %}<li>終了後も練習として提出できます（順位表には反映されません）。</li>{% endif %}
     <li>判定: <strong>AC</strong> 正解 / <strong>WA</strong> 不正解 / <strong>CE</strong> コンパイルエラー / <strong>RE</strong> 実行時エラー / <strong>TLE</strong> 実行時間超過 / <strong>MLE</strong> メモリ超過</li>
   </ul>
 </section>
-{% endblock %}
-{% block scripts %}
-<script>
-(function () {
-  const el = document.getElementById("countdown");
-  if (!el) return;
-  const target = new Date(el.dataset.target).getTime();
-  function tick() {
-    let s = Math.floor((target - Date.now()) / 1000);
-    if (s <= 0) { location.reload(); return; }
-    const h = Math.floor(s / 3600); s %= 3600;
-    const m = Math.floor(s / 60); s %= 60;
-    el.textContent = `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  }
-  tick(); setInterval(tick, 1000);
-})();
-</script>
 {% endblock %}

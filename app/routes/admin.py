@@ -1,34 +1,54 @@
 """作問者（管理者）向けの画面。"""
 from __future__ import annotations
 
+import functools
+import threading
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, insert, literal, select, update
 from sqlalchemy.orm import Session
 
 from .. import config
 from ..auth import hash_password, is_admin, verify_admin_password
-from ..contest import list_contests, list_problems
+from ..clarifications import all_clarifications, pick_problem, unanswered_counts
+from ..contest import is_frozen, list_contests, list_problems
 from ..db import get_db
 from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, compile_checker
 from ..judge.scheduler import cpu_lock
 from ..judge.worker import natural_key, worker
 from ..assets import detect_image_type, sanitize_asset_name
 from ..models import (
-    WJ, Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
+    WJ, Clarification, Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
 )
 from ..testcase_upload import collect
-from ..timeutil import parse_jst_input
+from ..timeutil import parse_jst_input, utcnow
 from ..web import flash, redirect, render
 
 router = APIRouter(prefix="/admin")
 
 PREVIEW_BYTES = 4096
+COPIED_PROBLEM_FIELDS = (
+    "label", "title", "statement", "editorial", "points", "time_limit_ms", "memory_limit_mb",
+    "judge_mode", "float_tolerance", "checker_source",
+)
 
 
 def _guard(request: Request):
     if not is_admin(request):
         return redirect("/admin/login")
     return None
+
+
+def _one_at_a_time(endpoint):
+    """同時に呼ばれても 1 件ずつ実行する。アップロードの二度押しで、同じ名前の登録が重なって失敗するのを防ぐ。"""
+    lock = threading.Lock()
+
+    @functools.wraps(endpoint)
+    def wrapper(*args, **kwargs):
+        with lock:
+            return endpoint(*args, **kwargs)
+
+    return wrapper
 
 
 # ---------- ログイン ----------
@@ -66,7 +86,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
     problem_counts = dict(db.execute(select(Problem.contest_id, func.count()).group_by(Problem.contest_id)).all())
     return render(
         request, db, "admin/contests.html", contests=contests,
-        team_counts=team_counts, problem_counts=problem_counts,
+        team_counts=team_counts, problem_counts=problem_counts, unanswered=unanswered_counts(db),
         user_count=db.scalar(select(func.count()).select_from(User)),
     )
 
@@ -127,6 +147,9 @@ def update_contest(
     registration_open: str | None = Form(None),
     visible: str | None = Form(None),
     penalty_minutes: int = Form(5),
+    freeze_minutes: int = Form(0),
+    practice_open: str | None = Form(None),
+    max_team_size: int = Form(0),
     db: Session = Depends(get_db),
 ):
     if r := _guard(request):
@@ -148,9 +171,30 @@ def update_contest(
     contest.registration_open = registration_open is not None
     contest.visible = visible is not None
     contest.penalty_minutes = max(0, min(penalty_minutes, 1000))
+    contest.freeze_minutes = max(0, min(freeze_minutes, 1000))
+    contest.practice_open = practice_open is not None
+    contest.max_team_size = max(0, min(max_team_size, 100))
     db.commit()
     flash(request, "コンテスト設定を保存しました。", "success")
+    if contest.freeze_minutes and end is None:
+        flash(request, "終了時刻が無いので、順位表は凍結されません。", "warn")
     return back
+
+
+@router.post("/contests/{contest_id}/standings/reveal")
+def reveal_standings(contest_id: int, request: Request, reveal: bool = Form(...), db: Session = Depends(get_db)):
+    """凍結した順位表の最終結果を公開する（reveal=0 なら凍結に戻す）。"""
+    if r := _guard(request):
+        return r
+    contest = _get_contest(db, contest_id)
+    if reveal and is_frozen(contest):
+        contest.revealed_at = utcnow()
+        flash(request, "最終結果を公開しました。参加者にも全ての結果が表示されます。", "success")
+    elif not reveal:
+        contest.revealed_at = None
+        flash(request, "順位表を凍結に戻しました。", "success")
+    db.commit()
+    return redirect(f"/contests/{contest.id}/standings")
 
 
 @router.post("/contests/{contest_id}/delete")
@@ -167,11 +211,88 @@ def delete_contest(contest_id: int, request: Request, confirm_name: str = Form("
     return redirect("/admin")
 
 
+# ---------- お知らせ・質問 ----------
+
+@router.get("/contests/{contest_id}/clarifications")
+def clarifications(contest_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    contest = _get_contest(db, contest_id)
+    items = all_clarifications(db, contest)
+    return render(
+        request, db, "admin/clarifications.html", contest=contest, problems=list_problems(db, contest.id),
+        waiting=[c for c in items if c.published_at is None],
+        done=sorted((c for c in items if c.published_at is not None), key=lambda c: c.published_at, reverse=True),
+    )
+
+
+@router.post("/contests/{contest_id}/announcements")
+def post_announcement(
+    contest_id: int, request: Request, body: str = Form(""), problem_id: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    contest = _get_contest(db, contest_id)
+    body = body.replace("\r\n", "\n").strip()
+    if not body:
+        flash(request, "お知らせの内容を入力してください。", "error")
+    else:
+        problem = pick_problem(db, contest, problem_id)
+        db.add(Clarification(
+            contest_id=contest.id, problem_id=problem.id if problem else None,
+            body=body, is_public=True, published_at=utcnow(),
+        ))
+        db.commit()
+        flash(request, "お知らせを出しました。", "success")
+    return redirect(f"/admin/contests/{contest.id}/clarifications")
+
+
+def _get_clarification(db: Session, clarification_id: int) -> Clarification:
+    item = db.get(Clarification, clarification_id)
+    if item is None:
+        raise HTTPException(404)
+    return item
+
+
+@router.post("/clarifications/{clarification_id}/answer")
+def answer_question(
+    clarification_id: int, request: Request, answer: str = Form(""), is_public: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    item = _get_clarification(db, clarification_id)
+    back = redirect(f"/admin/contests/{item.contest_id}/clarifications")
+    answer = answer.replace("\r\n", "\n").strip()
+    if item.team_id is None or not answer:
+        flash(request, "回答を入力してください。", "error")
+        return back
+    item.answer = answer
+    item.is_public = is_public is not None
+    item.published_at = utcnow()  # 回答を直したときも、参加者にもう一度知らせる
+    db.commit()
+    flash(request, f"回答しました（{'全員に公開' if item.is_public else '質問したチームにだけ表示'}）。", "success")
+    return back
+
+
+@router.post("/clarifications/{clarification_id}/delete")
+def delete_clarification(clarification_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    item = _get_clarification(db, clarification_id)
+    contest_id = item.contest_id
+    db.delete(item)
+    db.commit()
+    flash(request, "削除しました。", "success")
+    return redirect(f"/admin/contests/{contest_id}/clarifications")
+
+
 # ---------- 問題 ----------
 
 def _problem_form_values(
     label, title, statement, points, time_limit_ms, memory_limit_mb,
-    judge_mode=EXACT, float_tolerance=1e-6, checker_source="",
+    judge_mode=EXACT, float_tolerance=1e-6, checker_source="", editorial="",
 ):
     label, title = label.strip(), title.strip()
     if not label or not title:
@@ -193,6 +314,7 @@ def _problem_form_values(
         label=label, title=title, statement=statement.replace("\r\n", "\n"), points=points,
         time_limit_ms=time_limit_ms, memory_limit_mb=memory_limit_mb,
         judge_mode=judge_mode, float_tolerance=float_tolerance, checker_source=checker_source,
+        editorial=editorial.replace("\r\n", "\n"),
     )
 
 
@@ -222,7 +344,7 @@ def new_problem_form(contest_id: int, request: Request, db: Session = Depends(ge
     contest = _get_contest(db, contest_id)
     blank = Problem(
         contest_id=contest.id, label="", title="", statement="", points=100, time_limit_ms=2000,
-        memory_limit_mb=256, judge_mode=EXACT, float_tolerance=1e-6, checker_source="",
+        memory_limit_mb=256, judge_mode=EXACT, float_tolerance=1e-6, checker_source="", editorial="",
     )
     return render(request, db, "admin/problem_form.html", contest=contest, problem=blank, is_new=True)
 
@@ -240,6 +362,7 @@ def create_problem(
     judge_mode: str = Form(EXACT),
     float_tolerance: float = Form(1e-6),
     checker_source: str = Form(""),
+    editorial: str = Form(""),
     db: Session = Depends(get_db),
 ):
     if r := _guard(request):
@@ -247,7 +370,7 @@ def create_problem(
     try:
         values = _problem_form_values(
             label, title, statement, points, time_limit_ms, memory_limit_mb,
-            judge_mode, float_tolerance, checker_source,
+            judge_mode, float_tolerance, checker_source, editorial,
         )
     except ValueError as e:
         flash(request, str(e), "error")
@@ -275,7 +398,8 @@ def edit_problem_form(problem_id: int, request: Request, db: Session = Depends(g
     problem = _get_problem(db, problem_id)
     cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
     return render(
-        request, db, "admin/problem_form.html", contest=problem.contest, problem=problem, is_new=False, cases=cases
+        request, db, "admin/problem_form.html", contest=problem.contest, problem=problem, is_new=False, cases=cases,
+        copy_targets=[c for c in list_contests(db, admin=True) if c.id != problem.contest_id],
     )
 
 
@@ -292,6 +416,7 @@ def update_problem(
     judge_mode: str = Form(EXACT),
     float_tolerance: float = Form(1e-6),
     checker_source: str = Form(""),
+    editorial: str = Form(""),
     db: Session = Depends(get_db),
 ):
     if r := _guard(request):
@@ -300,7 +425,7 @@ def update_problem(
     try:
         values = _problem_form_values(
             label, title, statement, points, time_limit_ms, memory_limit_mb,
-            judge_mode, float_tolerance, checker_source,
+            judge_mode, float_tolerance, checker_source, editorial,
         )
     except ValueError as e:
         flash(request, str(e), "error")
@@ -318,6 +443,32 @@ def update_problem(
     return redirect(f"/admin/problems/{problem_id}")
 
 
+@router.post("/problems/{problem_id}/copy")
+def copy_problem(problem_id: int, request: Request, contest_id: int = Form(...), db: Session = Depends(get_db)):
+    """問題文・解説・設定・テストケース・画像を別のコンテストへ複製する（提出は複製しない）。"""
+    if r := _guard(request):
+        return r
+    problem, target = _get_problem(db, problem_id), _get_contest(db, contest_id)
+    duplicated = db.scalars(
+        select(Problem.id).where(Problem.contest_id == target.id, Problem.label == problem.label)
+    ).first() is not None
+    copied = Problem(contest_id=target.id, **{k: getattr(problem, k) for k in COPIED_PROBLEM_FIELDS})
+    db.add(copied)
+    db.flush()
+    # テストケースは大きいことがあるので、サーバーのメモリに読み込まず DB の中で複製する
+    for model, columns in (
+        (Testcase, ("name", "input_data", "output_data", "is_sample")),
+        (ProblemAsset, ("name", "content_type", "data")),
+    ):
+        source = select(literal(copied.id), *(getattr(model, c) for c in columns)).where(model.problem_id == problem.id)
+        db.execute(insert(model).from_select(["problem_id", *columns], source))
+    db.commit()
+    flash(request, f"「{target.name}」に問題 {copied.label} をコピーしました。いま開いているのはコピー先の問題です。", "success")
+    if duplicated:
+        flash(request, f"コピー先には既に問題 {copied.label} があります。問題記号を変更してください。", "warn")
+    return redirect(f"/admin/problems/{copied.id}")
+
+
 @router.post("/problems/{problem_id}/delete")
 def delete_problem(problem_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
@@ -333,7 +484,8 @@ def delete_problem(problem_id: int, request: Request, db: Session = Depends(get_
 # ---------- テストケース ----------
 
 @router.post("/problems/{problem_id}/testcases")
-async def upload_testcases(
+@_one_at_a_time
+def upload_testcases(
     problem_id: int,
     request: Request,
     files: list[UploadFile] = File(...),
@@ -342,7 +494,7 @@ async def upload_testcases(
     if r := _guard(request):
         return r
     problem = _get_problem(db, problem_id)
-    raw = [(f.filename or "", await f.read()) for f in files if f.filename]
+    raw = [(f.filename or "", f.file.read()) for f in files if f.filename]
     try:
         pairs, warnings = collect(raw)
     except Exception as e:  # 壊れた zip など
@@ -478,7 +630,8 @@ MAX_ASSET_BYTES = 2 * 1024 * 1024
 
 
 @router.post("/problems/{problem_id}/assets")
-async def upload_assets(
+@_one_at_a_time
+def upload_assets(
     problem_id: int,
     request: Request,
     files: list[UploadFile] = File(...),
@@ -492,7 +645,7 @@ async def upload_assets(
     for f in files:
         if not f.filename:
             continue
-        data = await f.read(MAX_ASSET_BYTES + 1)
+        data = f.file.read(MAX_ASSET_BYTES + 1)
         name = sanitize_asset_name(f.filename)
         content_type = detect_image_type(data)
         if len(data) > MAX_ASSET_BYTES:

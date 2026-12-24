@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}アカウント設定{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>アカウント設定</h1>
+  <form method="post" action="/account/name" class="form">
+    <label>メールアドレス<input type="email" value="{{ user.email }}" disabled></label>
+    <label>名前（チームメンバーに表示されます）<input name="name" value="{{ user.name }}" maxlength="32" required></label>
+    <button class="btn" type="submit">名前を変更</button>
+  </form>
+  <h2>パスワードの変更</h2>
+  <form method="post" action="/account/password" class="form">
+    <label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required></label>
+    <label>新しいパスワード（6 文字以上）<input type="password" name="password" minlength="6" autocomplete="new-password" required></label>
+    <label>新しいパスワード（確認）<input type="password" name="confirm" minlength="6" autocomplete="new-password" required></label>
+    <button class="btn" type="submit">パスワードを変更</button>
+  </form>
+</section>
+{% endblock %}

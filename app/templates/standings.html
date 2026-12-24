@@ -5,6 +5,26 @@
 <h1>順位表</h1>
 <p class="muted">30 秒ごとに自動更新されます。時間はコンテスト開始からの経過時間です。
   ペナルティは誤答 1 回につき {{ contest.penalty_minutes }} 分です。</p>
+{% if live %}
+<div class="flash flash-warn">運営用の表示です。凍結後の結果も含んでいます（参加者には {{ freeze_at|jst("%H:%M") }} 時点の順位表が表示されています）。
+  <a href="/contests/{{ contest.id }}/standings">参加者と同じ表示に戻す</a></div>
+{% elif frozen %}
+<div class="flash flash-info">順位表は {{ freeze_at|jst("%H:%M") }} の時点で凍結されています。その後の提出は回数だけを表示します。{% if phase == "ended" %}最終結果は運営の発表をお待ちください。{% endif %}</div>
+{% endif %}
+{% if is_admin and frozen %}
+<div class="actions-left standings-admin">
+  {% if not live %}<a class="btn btn-small btn-ghost" href="?live=1">最新の順位を見る（運営用）</a>{% endif %}
+  {% if phase == "ended" %}
+  <form method="post" action="/admin/contests/{{ contest.id }}/standings/reveal" class="inline" onsubmit="return confirm('最終結果を参加者全員に公開しますか？')">
+    <button class="btn btn-small" name="reveal" value="1">結果を公開する</button>
+  </form>
+  {% endif %}
+</div>
+{% elif is_admin and freeze_at and now >= freeze_at %}
+<form method="post" action="/admin/contests/{{ contest.id }}/standings/reveal" class="standings-admin">
+  <span class="muted small">最終結果を公開済みです。</span> <button class="link small" name="reveal" value="0">凍結に戻す</button>
+</form>
+{% endif %}
 {% if not rows %}
   <p class="muted">チームがまだ登録されていません。</p>
 {% else %}
@@ -23,7 +43,7 @@
       <td class="team">{{ row.team.name }}</td>
       <td class="num score">{{ row.score }}<br><small title="最後の AC {{ row.last_ac|elapsed }} + ペナルティ {{ row.penalty_count }} 回">{{ row.total_time|elapsed }}{% if row.penalty_count %} <span class="wrong">({{ row.penalty_count }})</span>{% endif %}</small></td>
       {% for p in problems %}{% set c = row.cells[p.id] %}
-        <td class="cell {{ 'ac' if c.solved else ('wa' if c.wrong else '') }}">
+        <td class="cell {{ 'ac' if c.solved else ('frozen' if c.hidden else ('wa' if c.wrong else '')) }}">
           {% if c.solved %}
             <span class="pts">{{ p.points }}</span>{% if c.wrong %} <span class="wrong">({{ c.wrong }})</span>{% endif %}<br>
             <small>{{ c.elapsed|elapsed }}</small>
@@ -31,6 +51,7 @@
             <span class="wrong">({{ c.wrong }})</span>
           {% endif %}
           {% if c.pending and not c.solved %}<small class="muted">?</small>{% endif %}
+          {% if c.hidden %}<small title="凍結後の提出 {{ c.hidden }} 回（結果は未公開）">?×{{ c.hidden }}</small>{% endif %}
         </td>
       {% endfor %}
     </tr>
@@ -38,6 +59,6 @@
   </tbody>
 </table>
 </div>
-<p class="muted small">(n) は誤答数（WA / RE / TLE / MLE。CE は含まない）。得点の下はペナルティ込みのタイムです。? はジャッジ待ちの提出があることを表します。</p>
+<p class="muted small">(n) は誤答数（WA / RE / TLE / MLE。CE は含まない）。得点の下はペナルティ込みのタイムです。? はジャッジ待ちの提出があることを表します。{% if frozen and not live %}?×n は凍結後の提出数です。{% endif %}</p>
 {% endif %}
 {% endblock %}

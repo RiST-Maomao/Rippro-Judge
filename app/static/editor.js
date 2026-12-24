@@ -14,9 +14,10 @@
   const sourceKey = () => STORAGE_KEY + ":" + languageSelect.value;
   const templateOf = () => selectedOption()?.dataset.template || "";
 
-  // 前回使った言語を選んでおく
+  // 前回使った言語を選んでおく（過去の提出を編集するときは、その提出の言語のままにする）
+  const fromSubmission = form.querySelector("[data-from-submission]");
   const lastLang = localStorage.getItem(LANG_KEY);
-  if (lastLang && [...languageSelect.options].some((o) => o.value === lastLang)) languageSelect.value = lastLang;
+  if (!fromSubmission && lastLang && [...languageSelect.options].some((o) => o.value === lastLang)) languageSelect.value = lastLang;
 
   // ---------- エディタ（Monaco が読み込めなければ textarea のまま使う） ----------
   let editor = null;
@@ -33,6 +34,18 @@
     textarea.value = localStorage.getItem(sourceKey()) || "";
   }
   textarea.placeholder = templateOf();
+
+  // 過去の提出のコードを読み込んだとき: 書きかけだったコードがあれば、戻せるようにしておく
+  if (fromSubmission) {
+    localStorage.setItem(LANG_KEY, languageSelect.value);
+    history.replaceState(null, "", location.pathname + location.hash); // 再読み込みでは編集中のコードを優先する
+    const draft = localStorage.getItem(sourceKey());
+    const restore = fromSubmission.querySelector("[data-restore-draft]");
+    if (draft && draft !== textarea.value) {
+      restore.hidden = false;
+      restore.addEventListener("click", () => { setSource(draft); fromSubmission.remove(); });
+    }
+  }
 
   const MONACO_BASE = "https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min";
 
