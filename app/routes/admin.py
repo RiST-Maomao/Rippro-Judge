@@ -355,10 +355,14 @@ def _save_cases(db: Session, problem: Problem, form: FormData) -> list[tuple[str
         if case.id in renamed:
             case.name = f"/{case.id}"  # 名前を入れ替えるときに途中で重複しないように、いったん仮の名前にする
     db.flush()
+    # 大きいファイルをいくつも同時にメモリに置かないように、1 件ずつ DB に送る
     for case in cases:
         _edit_case(case, edits[case.id])
-    db.add_all(_edit_case(_new_case(fields["is_sample"], problem_id=problem.id), fields) for fields in new)
-    db.flush()
+        db.flush()
+        db.expire(case)
+    for fields in new:
+        db.add(_edit_case(_new_case(fields["is_sample"], problem_id=problem.id), fields))
+        db.flush()
 
     no_output = db.execute(
         select(Testcase.name, Testcase.is_sample).where(in_problem, func.length(Testcase.output_data) == 0)

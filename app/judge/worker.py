@@ -10,12 +10,15 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
-from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Problem, Submission, SubmissionResult
+from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Problem, Submission, SubmissionResult, Testcase
 from ..timeutil import utcnow
 from .checker import SPECIAL, CheckerError, Judge, JudgeSpec, rejected_samples
 from .codetest import display_text
@@ -34,8 +37,37 @@ def natural_key(name: str) -> list[str | int]:
 
 
 def case_args(cases) -> list[tuple[str, bytes, bytes]]:
-    """Testcase を、実行する順に並べた (テスト名, 入力, 出力) にする。"""
-    return [(c.file_name, c.input_data, c.output_data) for c in sorted(cases, key=lambda c: natural_key(c.name))]
+    """Testcase を (テスト名, 入力, 出力) にする。"""
+    return [(c.file_name, c.input_data, c.output_data) for c in cases]
+
+
+class CasesChanged(Exception):
+    """判定している間に、テストケースが削除された。"""
+
+
+class StoredCases:
+    """問題のケースの (テスト名, 入力, 出力)。実行する順に、使うときに 1 件ずつ DB から読み込む。
+
+    2×10^5 個の整数のような大きいケースがいくつもある問題で全部を一度に読み込むと、
+    Render 無料プランのメモリ（512 MB）が足りなくなる。
+    """
+
+    def __init__(self, db: Session, problem_id: int, *, samples_only: bool = False) -> None:
+        query = select(Testcase.id, Testcase.name).where(Testcase.problem_id == problem_id).order_by(Testcase.id)
+        if samples_only:
+            query = query.where(Testcase.is_sample.is_(True))
+        self._ids = [case_id for case_id, name in sorted(db.execute(query), key=lambda row: natural_key(row.name))]
+
+    def __len__(self) -> int:
+        return len(self._ids)
+
+    def __iter__(self) -> Iterator[tuple[str, bytes, bytes]]:
+        for case_id in self._ids:
+            with SessionLocal() as db:
+                case = db.get(Testcase, case_id)
+            if case is None:
+                raise CasesChanged  # 飛ばすと、残りのケースだけで AC になってしまう
+            yield case.file_name, case.input_data, case.output_data
 
 
 @dataclass
@@ -47,6 +79,16 @@ class CaseResult:
 
 
 @dataclass
+class FailedCase:
+    """AC 以外になったケースの中身。作問者にだけ見せる。"""
+
+    input_data: bytes
+    output: bytes  # 判定したコードの出力
+    expected: bytes
+    checker_message: str  # 特別ジャッジのときの、判定プログラムのメッセージ
+
+
+@dataclass
 class JudgeOutcome:
     status: str
     time_ms: int | None = None
@@ -54,8 +96,7 @@ class JudgeOutcome:
     compile_message: str = ""
     cases: list[CaseResult] = field(default_factory=list)
     # 作問者にだけ見せる情報
-    output: bytes = b""  # AC 以外になったケースの出力
-    checker_message: str = ""  # そのケースでの、判定プログラムのメッセージ
+    failed: FailedCase | None = None
     checker_error: str = ""  # 判定プログラムの不具合の詳細
     rejected_samples: list[tuple[str, str]] = field(default_factory=list)  # 出力例が不正解になったサンプル
 
@@ -65,7 +106,7 @@ def judge_source(
     source: str,
     time_limit_ms: int,
     memory_limit_mb: int,
-    testcases: list[tuple[str, bytes, bytes]],
+    testcases: list[tuple[str, bytes, bytes]] | StoredCases,
     spec: JudgeSpec = JudgeSpec(),
 ) -> JudgeOutcome:
     """ソースをコンパイルし、テストケースを順に実行して判定する。
@@ -107,14 +148,14 @@ def judge_source(
             outcome.memory_kb = max(outcome.memory_kb or 0, res.memory_kb)
             if status != AC:
                 outcome.status = status
-                outcome.output, outcome.checker_message = res.output, reason
+                outcome.failed = FailedCase(input_data, res.output, expected, reason)
                 break
         return outcome
 
 
-def _judge_args(problem: Problem) -> tuple[int, int, list[tuple[str, bytes, bytes]], JudgeSpec]:
+def _judge_args(db: Session, problem: Problem) -> tuple[int, int, StoredCases, JudgeSpec]:
     """judge_source に渡す、問題ごとの引数（制限・ケース・判定方法）。"""
-    return problem.time_limit_ms, problem.memory_limit_mb, case_args(problem.testcases), JudgeSpec.of(problem)
+    return problem.time_limit_ms, problem.memory_limit_mb, StoredCases(db, problem.id), JudgeSpec.of(problem)
 
 
 def _judge(language: str, source: str, args: tuple, samples=()) -> JudgeOutcome:
@@ -127,6 +168,8 @@ def _judge(language: str, source: str, args: tuple, samples=()) -> JudgeOutcome:
             if samples and (rejected := rejected_samples(args[-1].checker_source, samples)):
                 return JudgeOutcome(status=WA, rejected_samples=rejected)
             return judge_source(lang, source, *args)
+    except (CasesChanged, SQLAlchemyError):
+        raise  # ケースを読み込めなかった。run_next で扱う（SQL などが出るので、参加者に見えるメッセージにはしない）
     except CheckerError as e:
         return JudgeOutcome(status=IE, compile_message=CHECKER_FAILURE_MESSAGE, checker_error=str(e))
     except Exception as e:  # ジャッジ環境側の問題
@@ -139,7 +182,7 @@ def judge_submission(submission_id: int) -> None:
         sub = db.get(Submission, submission_id)
         if sub is None:
             return
-        language, source, args = sub.language, sub.source, _judge_args(sub.problem)
+        language, source, args = sub.language, sub.source, _judge_args(db, sub.problem)
 
     outcome = _judge(language, source, args)
 
@@ -170,32 +213,30 @@ def check_solution(problem_id: int) -> None:
         problem = db.get(Problem, problem_id)
         if problem is None:
             return
-        language, source, args = problem.solution_language, problem.solution_source, _judge_args(problem)
+        language, source, args = problem.solution_language, problem.solution_source, _judge_args(db, problem)
         special = problem.judge_mode == SPECIAL
-        samples = case_args(c for c in problem.testcases if c.is_sample) if special else []
+        samples = StoredCases(db, problem_id, samples_only=True) if special else []
 
     outcome = _judge(language, source, args, samples)
-    cases = args[2]
     result = {
-        "total": len(cases),
+        "total": len(args[2]),
         "samples": len(samples),
         "rejected_samples": outcome.rejected_samples,
         "time_ms": outcome.time_ms,
         "memory_kb": outcome.memory_kb,
         "message": outcome.checker_error or outcome.compile_message,
     }
-    if outcome.cases and outcome.status != AC:  # 最後に実行したケースで AC 以外になった
-        name, input_data, expected = cases[len(outcome.cases) - 1]
+    if failed := outcome.failed:  # 最後に実行したケースで AC 以外になった
         result["failed"] = {
-            "name": name,
+            "name": outcome.cases[-1].name,
             "number": len(outcome.cases),
-            "input": display_text(input_data),
-            "output": display_text(outcome.output),
+            "input": display_text(failed.input_data),
+            "output": display_text(failed.output),
         }
         if not special:
-            result["failed"]["expected"] = display_text(expected)
-        elif outcome.checker_message:  # 登録されている出力は使わないので、代わりに見せる
-            result["failed"]["message"] = outcome.checker_message
+            result["failed"]["expected"] = display_text(failed.expected)
+        elif failed.checker_message:  # 登録されている出力は使わないので、代わりに見せる
+            result["failed"]["message"] = failed.checker_message
     with SessionLocal() as db:
         # チェック中に問題が変わったら JUDGING ではなくなっている。その結果は今の問題のものではないので捨てる
         db.execute(
@@ -222,6 +263,13 @@ def _claim(model, status) -> int | None:
         return item_id if res.rowcount == 1 else None
 
 
+def _give_back(model, status, item_id: int, value: str) -> None:
+    """結果を出せなかったものを JUDGING から value にする（その間に保存されて変わっていたら、何もしない）。"""
+    with SessionLocal() as db:
+        db.execute(update(model).where(model.id == item_id, status == JUDGING).values({status: value}))
+        db.commit()
+
+
 def run_next() -> bool:
     """待っているものを 1 件処理する。無ければ False。"""
     for model, status, run in _QUEUES:
@@ -230,11 +278,12 @@ def run_next() -> bool:
             continue
         try:
             run(item_id)
+        except CasesChanged:
+            log.info("cases changed while judging %s %s", model.__tablename__, item_id)
+            _give_back(model, status, item_id, WJ)  # 今のケースで、最初から判定し直す
         except Exception:
             log.exception("failed to judge %s %s", model.__tablename__, item_id)
-            with SessionLocal() as db:
-                db.execute(update(model).where(model.id == item_id, status == JUDGING).values({status: IE}))
-                db.commit()
+            _give_back(model, status, item_id, IE)
         return True
     return False
 

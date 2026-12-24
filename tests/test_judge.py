@@ -282,6 +282,55 @@ def test_solution_check(db, monkeypatch):
     assert problem.solution_status == WJ
 
 
+def test_cases_are_read_while_judging(db, monkeypatch):
+    """ケースは実行する直前に 1 件ずつ読み込む。判定中に削除されたら、残ったケースで最初から判定し直す。"""
+    from sqlalchemy import delete
+    from sqlalchemy.exc import OperationalError
+
+    from app.judge import worker
+    from app.models import AC, IE, WJ, Contest, Problem, Submission, Team, Testcase
+
+    contest = Contest(name="c")
+    problem = Problem(contest=contest, label="A", title="p")
+    problem.testcases = [
+        Testcase(name=name, input_data=b"3 4\n", output_data=b"7\n", is_sample=name == "2") for name in ("10", "2", "1")
+    ]
+    submission = Submission(problem=problem, team=Team(contest=contest, name="t", join_code="x"), language="cpp", source=AC_SRC)
+    db.add(submission)
+    db.commit()
+
+    samples = worker.StoredCases(db, problem.id, samples_only=True)
+    assert len(samples) == 1 and list(samples) == [("2.txt", b"3 4\n", b"7\n")]
+
+    def judge():
+        assert worker.run_next()
+        db.refresh(submission)
+        return submission.status, [r.testcase_name for r in submission.results]
+
+    execute = worker.execute
+
+    def delete_last_case(*args):
+        db.execute(delete(Testcase).where(Testcase.name == "10"))
+        db.commit()
+        return execute(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(worker, "execute", delete_last_case)
+        assert judge() == (WJ, [])
+    assert judge() == (AC, ["1.txt", "2.txt"])
+
+    # 途中で DB から読み込めなくなったら IE にする。詳細は参加者に見せない
+    def fail(*args):
+        raise OperationalError("SELECT 1", {}, Exception("connection lost"))
+
+    submission.status = WJ
+    db.commit()
+    with monkeypatch.context() as m:
+        m.setattr(worker, "execute", fail)
+        assert judge()[0] == IE
+    assert submission.compile_message == ""
+
+
 def run_with(src, cases, spec=None):
     from app.judge.checker import JudgeSpec
 

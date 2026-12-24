@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from .. import config
 from ..auth import current_user, is_admin
-from ..contest import can_view_problems
+from ..contest import can_view_problems, list_samples
 from ..db import SessionLocal
 from ..judge.checker import JudgeSpec
 from ..judge.codetest import run_tests, syntax_check
@@ -105,7 +105,7 @@ def api_code_test(body: CodeTestRequest, request: Request):
                 return _error("入力が大きすぎます。")
             cases = [("自由入力", stdin, None)]
         else:
-            cases = case_args(c for c in problem.testcases if c.is_sample)
+            cases = case_args(list_samples(db, problem.id))
             if not cases:
                 return _error("この問題にはサンプルが登録されていません。")
 

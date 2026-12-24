@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.db import SessionLocal
+from app.judge.codetest import TestOutcome
 from app.main import app
 from app.models import AC, CE, JUDGING, WA, WJ, Contest, Problem, Submission, Team, TeamMember, Testcase
 from app.timeutil import to_input_value, utcnow
@@ -283,6 +284,22 @@ def test_api_requires_login():
     with TestClient(app) as c:
         assert c.post("/api/test", json={"problem_id": 1, "source": "x"}).status_code == 401
         assert c.post("/api/syntax-check", json={"source": "x"}).status_code == 401
+
+
+def test_code_test_runs_only_samples(admin, monkeypatch):
+    """「サンプルを全部試す」は、サンプルだけを名前の順に実行する。"""
+    cid = new_contest(admin, "コードテストのコンテスト")
+    pid = new_problem(admin, cid, "A", **case(1, "s10", "10", "1", kind="sample"), **case(2, "s2", "2", "1", kind="sample"),
+                      **case(1, "s3", "3", "1"))
+    ran = []
+
+    def run_tests(lang, source, time_limit_ms, memory_limit_mb, cases, spec):
+        ran.extend(cases)
+        return TestOutcome(compile_ok=True)
+
+    monkeypatch.setattr("app.routes.api.run_tests", run_tests)
+    assert admin.post("/api/test", json={"problem_id": pid, "source": "x"}).json()["status"] == "ok"
+    assert ran == [("s2.txt", b"2\n", b"1\n"), ("s10.txt", b"10\n", b"1\n")]
 
 
 def test_judge_mode_and_large_samples(admin):
