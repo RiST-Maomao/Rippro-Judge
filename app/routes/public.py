@@ -5,6 +5,8 @@ URL はコンテストごとに /contests/{id}/... に分かれる。問題・�
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,8 +21,11 @@ from ..contest import (
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.worker import natural_key, worker
-from ..models import AC, Clarification, Contest, Problem, ProblemAsset, Submission, TeamMember, Testcase
+from ..models import (
+    AC, PENDING_STATUSES, Clarification, Contest, Problem, ProblemAsset, Submission, TeamMember, Testcase,
+)
 from ..standings import compute_standings
+from ..timeutil import utcnow
 from ..web import flash, redirect, render
 
 router = APIRouter()
@@ -283,8 +288,14 @@ def submission_detail(submission_id: int, request: Request, db: Session = Depend
     if sub is None or not _can_see_submission(request, db, sub):
         raise HTTPException(404)
     contest = sub.problem.contest
+    refresh_sec = None  # 自動で更新する間隔
+    if sub.status in PENDING_STATUSES:
+        refresh_sec = 2
+    elif sub.cases_left:  # 残りのケースはすぐ終わることが多い。長くかかっていたら間隔を空ける
+        refresh_sec = 3 if utcnow() - sub.judged_at < timedelta(seconds=20) else 15
     return render(
         request, db, "submission.html", contest=contest, sub=sub, can_resubmit=can_submit(contest, is_admin(request)),
+        refresh_sec=refresh_sec,
     )
 
 

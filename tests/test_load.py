@@ -14,6 +14,7 @@ from app import routes
 from app.auth import verify_password
 from app.db import SessionLocal, engine
 from app.main import app
+from app.models import Testcase
 from test_app import PNG_1PX, create_team, new_contest, new_problem, submit
 
 # 「pass1234」で登録したときに DB に入る値。計算のしかたが変わると、登録済みの人がログインできなくなる
@@ -97,6 +98,33 @@ def test_uploading_twice_at_once_does_not_fail(site, kind):
     finally:
         event.remove(SessionLocal, "before_flush", before_save)
     assert [r.status_code for r in responses] == [200, 200]
+
+
+def test_pages_do_not_load_hidden_test_cases(site):
+    """サンプル以外のケースは大きいことがある。画面を開くたびに中身を読み込むと、人数分のメモリが要る。"""
+    client, _ = site
+    pid = new_problem(client, new_contest(client, "大きいケースのコンテスト"), "A")
+    client.post(f"/admin/problems/{pid}/samples", data={"input_text": "sample-in", "output_text": "sample-out"})
+    client.post(f"/admin/problems/{pid}/testcases", files=[
+        ("files", ("big.in", b"9" * 54321 + b"\n")), ("files", ("big.out", b"8" * 43210 + b"\n"))])
+    loaded = []
+
+    def record(target, context, attrs):
+        if attrs and "input_data" in attrs:
+            loaded.append(target.name)
+
+    event.listen(Testcase, "refresh", record)
+    try:
+        page = client.get(f"/problems/{pid}").text
+        assert "sample-in" in page and "sample-out" in page and "99999" not in page
+        page = client.get(f"/admin/problems/{pid}").text
+        assert "54322 B" in page and "43211 B" in page and "sample-in" in page
+        client.get(f"/admin/problems/{pid}/generate")
+        client.post(f"/admin/problems/{pid}/testcases", files=[("files", ("big.in", b"1\n")), ("files", ("big.out", b"2\n"))])
+    finally:
+        event.remove(Testcase, "refresh", record)
+    assert set(loaded) == {"sample1"}
+    assert "2 B" in client.get(f"/admin/problems/{pid}").text
 
 
 def test_passwords_are_checked_on_few_threads(monkeypatch):

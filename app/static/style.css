@@ -59,6 +59,7 @@ input, select, textarea {
 textarea.code, .code-block, .code { font-family: ui-monospace, "Cascadia Code", Consolas, "Courier New", monospace; font-size: .9rem; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }
 .grid2 .span2 { grid-column: 1 / -1; }
+.grid2 > * { min-width: 0; } /* 長い行があっても画面の外まで広げず、枠の中でスクロールさせる */
 @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
 
 /* cards */
@@ -223,3 +224,10 @@ a.team-name:hover { color: var(--primary); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .copy-form { max-width: 560px; }
 .copy-form select { flex: 1; min-width: 0; }
+.count-input { width: 6em; }
+.generated-cases { margin-top: 12px; }
+.generated-cases td { white-space: nowrap; }
+.helpers { margin-top: 12px; }
+.helpers summary { cursor: pointer; }
+.helpers .table { margin-top: 8px; }
+.generate-actions { margin-top: 14px; }

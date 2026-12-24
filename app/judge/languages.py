@@ -211,3 +211,8 @@ def _available(lang: Language) -> bool:
 
 LANGUAGES: dict[str, Language] = {lang.key: lang for lang in _all_languages() if _available(lang)}
 DEFAULT_LANGUAGE = "cpp"
+
+
+def python_language() -> Language:
+    """テストケースの生成に使う Python（提出できる言語に Python を含めていなくても使う）。"""
+    return next(lang for lang in _all_languages() if lang.key == "python")

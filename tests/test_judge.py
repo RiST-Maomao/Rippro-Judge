@@ -1,10 +1,12 @@
 """実際に g++ でコンパイル・実行するテスト（Linux + g++ がある環境のみ）。"""
+import os
 import shutil
 import sys
 
 import pytest
 
 from app.judge.languages import LANGUAGES
+from app.judge.sandbox import _reap
 from app.judge.worker import judge_source
 
 pytestmark = pytest.mark.skipif(
@@ -31,10 +33,12 @@ def test_ac():
     assert [c.status for c in out.cases] == ["AC", "AC"]
 
 
-def test_wa_stops_early():
-    out = run('#include <cstdio>\nint main(){ puts("3"); }')
-    assert out.status == "WA"
-    assert [c.status for c in out.cases] == ["AC", "WA"]
+def test_all_cases_run_and_first_failure_decides():
+    src = AC_SRC.replace("cout<<a+b<<endl;", "if(a==10) cout<<0<<endl; else if(a==5) abort(); else cout<<a+b<<endl;")
+    out = run(src, CASES + [("3", b"5 5\n", b"10\n"), ("4", b"1 1\n", b"2\n")])
+    assert out.status == "WA"  # 後のケースが RE でも、最初に AC 以外になったケースの結果になる
+    assert [c.status for c in out.cases] == ["AC", "WA", "RE", "AC"]
+    assert out.cases_left == 0
 
 
 def test_ce():
@@ -78,6 +82,14 @@ def test_no_env_leak():
     assert out.status == "AC"
 
 
+def test_leftover_processes_are_cleaned_up():
+    # コンテナではアプリが PID 1 になり、提出が裏に残したプロセスはアプリの子になる
+    pid = os.posix_spawn(sys.executable, [sys.executable, "-c", ""], {})
+    _reap(os.getuid())
+    with pytest.raises(ChildProcessError):  # もう片付いている
+        os.waitpid(pid, 0)
+
+
 def test_no_testcases_is_ie():
     assert run(AC_SRC, cases=[]).status == "IE"
 
@@ -88,7 +100,6 @@ def test_code_test_runs_all_samples():
     wrong_on_second = AC_SRC.replace("cout<<a+b", "cout<<(a==10?0:a+b)")
     out = run_tests(CPP, wrong_on_second, 2000, 256, CASES + [("free", b"4 5\n", None)])
     assert out.compile_ok
-    # ジャッジと違い途中で止めず全ケース実行する
     assert [r.verdict for r in out.results] == ["AC", "WA", "OK"]
     assert out.results[1].output.strip() == "0" and out.results[1].expected.strip() == "30"
     assert run_tests(CPP, "int main(){", 2000, 256, CASES).compile_ok is False

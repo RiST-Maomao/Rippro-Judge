@@ -2,7 +2,7 @@
 {% from "_macros.html" import verdict %}
 {% block title %}提出 #{{ sub.id }}{% endblock %}
 {% block head %}
-{% if sub.status in PENDING_STATUSES %}<meta http-equiv="refresh" content="2">{% endif %}
+{% if refresh_sec %}<meta http-equiv="refresh" content="{{ refresh_sec }}">{% endif %}
 {% endblock %}
 {% block content %}
 <h1>提出 #{{ sub.id }} {{ verdict(sub.status) }}</h1>
@@ -29,17 +29,18 @@
 
 {% if sub.results %}
 <h2>テストケース</h2>
+<p>{% for status, rows in sub.results|groupby("status") %}{{ verdict(status) }} × {{ rows|length }}　{% endfor %}</p>
+{% if sub.cases_left %}
+<p class="muted">結果は決まりました。残り {{ sub.cases_left }} ケースは、ほかの提出のジャッジやコードテストの合間に実行しています（自動で更新されます）…</p>
+{% endif %}
 <table class="table">
   <thead><tr><th>ケース</th><th>結果</th><th class="num">実行時間</th><th class="num">メモリ</th></tr></thead>
   <tbody>
   {% for r in sub.results %}
-    <tr><td>{{ r.testcase_name }}</td><td>{{ verdict(r.status) }}</td><td class="num">{{ r.time_ms }} ms</td><td class="num">{% if r.memory_kb %}{{ r.memory_kb }} KB{% endif %}</td></tr>
+    <tr><td>{{ r.testcase_name }}</td><td>{{ verdict(r.status) }}</td><td class="num">{% if r.time_ms is not none %}{{ r.time_ms }} ms{% endif %}</td><td class="num">{% if r.memory_kb %}{{ r.memory_kb }} KB{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
-{% if sub.status not in ("AC", "CE", "IE") and sub.status not in PENDING_STATUSES %}
-<p class="muted">AC 以外になった時点で以降のケースは実行していません。</p>
-{% endif %}
 {% endif %}
 
 <div class="card-head source-head">

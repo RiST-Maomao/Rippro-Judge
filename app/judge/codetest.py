@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .checker import CheckerError, Judge, JudgeSpec
+from .checker import INTERACTIVE, CheckerError, Judge, JudgeSpec
 from .languages import Language
 from .sandbox import Workspace, compile_in, execute
 
@@ -24,6 +24,7 @@ class TestCaseResult:
     verdict: str  # AC / WA / RE / TLE / MLE（自由入力で正常終了したら OK）
     time_ms: int
     memory_kb: int
+    dialog: str | None = None  # インタラクティブ問題のやりとり（このとき expected は None）
 
 
 @dataclass
@@ -46,13 +47,19 @@ def run_tests(
     cases: list[tuple[str, bytes, bytes | None]],
     spec: JudgeSpec = JudgeSpec(),
 ) -> TestOutcome:
-    """全ケースを実行して出力と判定を返す（ジャッジと違い途中で打ち切らない）。"""
+    """全ケースを実行して出力と判定を返す。
+
+    判定プログラムに問題があるときは出力だけ見せる。インタラクティブ問題は対話の相手がいないと実行できないので、
+    CheckerError を送出する。
+    """
+    interactive = spec.mode == INTERACTIVE
     judge = None
     if any(expected is not None for _, _, expected in cases):
         try:
             judge = Judge(spec)
         except CheckerError:
-            judge = None  # 判定できないケースは「判定なし」で出力だけ見せる
+            if interactive:
+                raise
     with Workspace() as ws:
         ws.write_source(lang.source_name, source)
         message = ""
@@ -62,24 +69,24 @@ def run_tests(
                 return TestOutcome(compile_ok=False, compile_message=message)
         outcome = TestOutcome(compile_ok=True, compile_message=message)
         for name, input_data, expected in cases:
-            res = execute(ws, lang, input_data, time_limit_ms, memory_limit_mb)
-            if res.status != "OK":
-                verdict = res.status
-            elif expected is None or judge is None:
-                verdict = "OK"
-            else:
+            res = None
+            if expected is not None and judge is not None:
                 try:
-                    verdict = "AC" if judge.accepts(ws, input_data, res.output, expected) else "WA"
+                    res = judge.run(ws, lang, input_data, expected, time_limit_ms, memory_limit_mb, record=True)
                 except CheckerError:
-                    verdict = "OK"
+                    if interactive:
+                        raise
+            if res is None:
+                res = execute(ws, lang, input_data, time_limit_ms, memory_limit_mb)
             outcome.results.append(TestCaseResult(
                 name=name,
                 input=_text(input_data),
-                expected=_text(expected) if expected is not None else None,
+                expected=_text(expected) if expected is not None and not interactive else None,
                 output=_text(res.output),
-                verdict=verdict,
+                verdict=res.status,
                 time_ms=res.time_ms,
                 memory_kb=res.memory_kb,
+                dialog=res.dialog,
             ))
         return outcome
 

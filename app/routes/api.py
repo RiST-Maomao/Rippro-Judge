@@ -1,6 +1,7 @@
 """ブラウザの JavaScript から呼ぶ API: エディタの構文チェックとコードテスト、残り時間と通知の更新。"""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
@@ -12,15 +13,16 @@ from .. import config
 from ..auth import current_user, is_admin
 from ..contest import can_see_contest, can_view_problems, team_of
 from ..db import SessionLocal
-from ..judge.checker import JudgeSpec
+from ..judge.checker import CheckerError, JudgeSpec
 from ..judge.codetest import run_tests, syntax_check
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
-from ..judge.worker import natural_key
+from ..judge.worker import CHECKER_FAILURE_MESSAGE, natural_key
 from ..models import Contest, Problem
 from ..web import contest_status
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger("judge")
 
 SYNTAX_CHECK_INTERVAL_SEC = 2.0  # 1 人あたりの構文チェックの最短間隔
 TEST_WAIT_SEC = 60  # コードテストが混雑時に順番を待つ最大時間
@@ -132,6 +134,9 @@ def api_code_test(body: CodeTestRequest, request: Request):
             if not acquired:
                 return {"status": "busy", "message": "ジャッジが混雑しています。少し待ってから試してください。"}
             outcome = run_tests(lang, body.source.replace("\r\n", "\n"), tl, ml, cases, spec)
+    except CheckerError as e:
+        log.exception("code test failed: problem %s", body.problem_id)
+        return _error(str(e) if is_admin(request) else CHECKER_FAILURE_MESSAGE)  # 詳細は作問者だけに見せる
     finally:
         with _state_lock:
             _running_tests.discard(key)

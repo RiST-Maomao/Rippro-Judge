@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% set interactive = problem.judge_mode == "interactive" %}
+{% block title %}テストケースの生成{% endblock %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}
+{% block content %}
+<p><a href="/admin/problems/{{ problem.id }}#testcases">← 問題 {{ problem.label }} の編集に戻る</a></p>
+<h1>テストケースの生成（{{ problem.label }} - {{ problem.title }}）</h1>
+
+{% if job %}
+<section class="card">
+  <h2>{{ "生成中" if job.running else "試しに作った結果" if job.trial else "生成の結果" }}</h2>
+  {% if job.running %}
+  <p>生成しています… {{ job.done }} / {{ job.total }} 件（{{ job.current }}）</p>
+  <progress max="{{ job.total }}" value="{{ job.done }}"></progress>
+  <p class="muted small">ジャッジやコードテストを優先するので、混雑していると時間がかかります。このページは自動で更新され、ほかのページに移っても生成は続きます。</p>
+  <form method="post" action="/admin/problems/{{ problem.id }}/generate/cancel">
+    <button class="btn btn-small btn-ghost" {{ "disabled" if job.cancelled }}>{{ "中止しています…" if job.cancelled else "中止" }}</button>
+  </form>
+  {% elif job.error %}
+  <pre class="compile-msg">{{ job.error }}</pre>
+  {% if not job.trial %}<p class="muted">何も登録していません（これまでのテストケースはそのままです）。</p>{% endif %}
+  {% elif job.trial %}
+  <p>問題が無ければ、下の「全て生成して登録」を押してください。{% if not problem.solution_source.strip() and not interactive %}想定解が空なので、出力は作っていません。{% endif %}</p>
+  {% else %}
+  <p>{{ job.cases|length }} 件を登録しました。{% if job.replaced %}前に生成した {{ job.replaced }} 件と入れ替えました（アップロードしたケースとサンプルはそのままです）。{% endif %}{% if job.duplicates %}同じ入力になった {{ job.duplicates }} 件は省きました。{% endif %}
+    {% if has_submissions %}これまでの提出に反映するには、<a href="/admin/problems/{{ problem.id }}">編集画面</a>で全提出をリジャッジしてください。{% endif %}</p>
+  {% endif %}
+
+  {% if job.trial and not job.running %}
+  {% for c in job.cases %}
+  <h3>{{ KINDS[c.kind].label }}</h3>
+  <div class="grid2">
+    <div><span class="field-label">入力</span><pre class="code-block">{{ c.input_preview }}</pre></div>
+    {% if c.output_preview %}<div><span class="field-label">出力（想定解 {{ c.time_ms }} ms）</span><pre class="code-block">{{ c.output_preview }}</pre></div>{% endif %}
+  </div>
+  {% endfor %}
+  {% elif job.cases and not job.trial %}
+  <div class="scroll-x">
+  <table class="table generated-cases">
+    <thead><tr><th>種類</th><th>ケース名</th><th class="num">入力</th><th class="num">出力</th><th class="num">想定解の実行時間</th></tr></thead>
+    <tbody>
+    {% for c in job.cases %}
+      <tr><td>{{ KINDS[c.kind].label }} {{ c.no }}</td><td>{{ c.name }}</td><td class="num">{{ c.input_size }} B</td><td class="num">{{ c.output_size }} B</td><td class="num">{% if c.time_ms is not none %}{{ c.time_ms }} ms{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if not (job and job.running) %}
+<form method="post">
+  <section class="card">
+    <h2>1. 入力を作るコード（Python）</h2>
+    <p class="muted small">
+      入力を <code>print</code> するコードを 1 つ書くと、最小・最大・ランダム・エッジケースなど、下の全ての種類の入力を作れます。
+      <code>size</code>・<code>num</code> などの関数が、種類に合わせて値を選びます。
+    </p>
+    <div class="form">
+      <label>ひな形
+        <select data-template>
+          <option value="">選ぶと、下の欄に入ります</option>
+          {% for name, code in TEMPLATES.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>コード<textarea name="generator_source" rows="12" class="code" spellcheck="false">{{ problem.generator_source or TEMPLATES["数列"] }}</textarea></label>
+    </div>
+    <details class="helpers">
+      <summary>使える関数</summary>
+      <table class="table">
+        <tbody>
+          <tr><td><code>size(1, 200000)</code></td><td>個数や長さ（N や文字列の長さなど）を 1 つ</td></tr>
+          <tr><td><code>num(1, 10**9)</code></td><td>値を 1 つ</td></tr>
+          <tr><td><code>nums(n, 1, 10**9)</code></td><td>値を n 個並べたリスト。<code>nums(n, 1, 10**9, distinct=True)</code> なら全て違う値</td></tr>
+          <tr><td><code>perm(n)</code></td><td>1〜n の順列</td></tr>
+          <tr><td><code>string(n, "abc")</code></td><td>長さ n の文字列。使う文字を省くと a〜z</td></tr>
+          <tr><td><code>grid(h, w, ".#")</code></td><td>h 行 w 列のマス目（1 行ずつの文字列のリスト）</td></tr>
+          <tr><td><code>tree(n)</code></td><td>頂点が 1〜n の木の辺 <code>(u, v)</code> のリスト</td></tr>
+          <tr><td><code>graph(n, m)</code></td><td>頂点が 1〜n で辺が m 本の連結な単純グラフの辺。<code>connected=False</code> なら連結とは限らない</td></tr>
+          <tr><td><code>kind</code>・<code>no</code>・<code>random</code></td><td>種類（{{ KINDS|join("・") }}）と番号、Python の乱数。種類ごとに自分で分けたいときに使う</td></tr>
+        </tbody>
+      </table>
+      <p class="muted small">リストを 1 行に出力するには <code>print(*リスト)</code> と書きます。種類と番号が同じなら、毎回同じ入力になります。</p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>2. 想定解{% if interactive %}（任意）{% endif %}</h2>
+    <p class="muted small">
+      {% if interactive %}
+      インタラクティブ問題では、出力は作りません。入力すると、判定プログラムと対話して正解になるかを全てのケースで確かめます。
+      {% else %}
+      作った入力に対する正しい出力を、このコードで作ります。問題の実行時間制限・メモリ制限の中で動くかも確かめます。
+      {% endif %}
+      参加者には公開されません。
+    </p>
+    <div class="form">
+      <label>言語
+        <select name="solution_language">
+          {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" {{ "selected" if lang.key == problem.solution_language }}>{{ lang.label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>コード<textarea name="solution_source" rows="14" class="code" spellcheck="false">{{ problem.solution_source }}</textarea></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. 作る個数</h2>
+    <p class="muted small">提出のたびに全てのケースを実行するので、増やすほどジャッジに時間がかかります。</p>
+    <table class="table">
+      <tbody>
+      {% for key, k in KINDS.items() %}
+        <tr>
+          <td><label for="count_{{ key }}"><strong>{{ k.label }}</strong><br><span class="muted small">{{ k.description }}</span></label></td>
+          <td><input type="number" id="count_{{ key }}" name="count_{{ key }}" value="{{ counts[key] }}" min="0" max="{{ MAX_COUNT }}" required class="count-input"></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="actions-left generate-actions">
+      <button class="btn btn-ghost" name="action" value="trial">試しに 2 件だけ作る（登録しない）</button>
+      <button class="btn" name="action" value="generate" {% if generated_count %}onclick="return confirm('前に生成した {{ generated_count }} 件と入れ替えます。よろしいですか？')"{% endif %}>全て生成して登録</button>
+    </div>
+  </section>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  // ひな形を選んだら、入力を作るコードに入れる（書きかけのコードがあれば確認する）
+  (function () {
+    const select = document.querySelector("[data-template]");
+    const code = document.querySelector("textarea[name=generator_source]");
+    if (!select) return;
+    const templates = [...select.options].map((o) => o.value);
+    select.addEventListener("change", () => {
+      const written = code.value.trim() && !templates.includes(code.value.replace(/\r\n/g, "\n"));
+      if (select.value && (!written || confirm("いまのコードを、ひな形で置き換えますか？"))) code.value = select.value;
+      select.value = "";
+    });
+  })();
+</script>
+{% endblock %}

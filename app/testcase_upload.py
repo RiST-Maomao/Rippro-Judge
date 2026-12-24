@@ -39,8 +39,13 @@ def classify(path: str) -> tuple[str, str] | None:
     return None
 
 
-def collect(files: list[tuple[str, bytes]]) -> tuple[dict[str, tuple[bytes, bytes]], list[str]]:
-    """(ファイル名, 中身) のリストから {ケース名: (入力, 出力)} と警告メッセージを作る。"""
+def collect(
+    files: list[tuple[str, bytes]], *, output_optional: bool = False,
+) -> tuple[dict[str, tuple[bytes, bytes]], list[str]]:
+    """(ファイル名, 中身) のリストから {ケース名: (入力, 出力)} と警告メッセージを作る。
+
+    output_optional なら、出力ファイルの無いケースも空の出力で登録する（インタラクティブ問題用）。
+    """
     entries: list[tuple[str, bytes]] = []
     for filename, data in files:
         if filename.lower().endswith(".zip"):
@@ -68,8 +73,8 @@ def collect(files: list[tuple[str, bytes]]) -> tuple[dict[str, tuple[bytes, byte
 
     pairs: dict[str, tuple[bytes, bytes]] = {}
     for key in sorted(set(inputs) | set(outputs)):
-        if key in inputs and key in outputs:
-            pairs[key] = (inputs[key], outputs[key])
+        if key in inputs and (key in outputs or output_optional):
+            pairs[key] = (inputs[key], outputs.get(key, b""))
         else:
             missing = "出力" if key in inputs else "入力"
             warnings.append(f"ケース {key} の{missing}ファイルがありません")

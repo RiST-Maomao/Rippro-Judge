@@ -11,10 +11,12 @@
  *   データ上限(RLIMIT_DATA)は実際に書き込み可能にしたメモリだけを数える。Java / Node.js / Go のように
  *   起動時に大きな仮想メモリを予約する処理系は仮想メモリ上限だと起動できないため、こちらを使う。
  * 結果ファイルには「終了コード シグナル番号 user時間(us) sys時間(us) 最大常駐メモリ(KB)」を書く。
+ * SIGTERM を受け取ると、実行中のコマンドを止めて、そこまでの使用量を書く。
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <grp.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/resource.h>
@@ -22,6 +24,13 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+static volatile pid_t child = 0;
+
+static void stop_child(int sig) {
+    (void)sig;
+    if (child > 0) kill(child, SIGKILL);
+}
 
 static void set_limit(int resource, long long soft, long long hard, int required) {
     if (soft < 0) return;
@@ -42,6 +51,7 @@ int main(int argc, char **argv) {
     int uid = atoi(argv[6]), gid = atoi(argv[7]);
     const char *result_path = argv[9];
 
+    signal(SIGTERM, stop_child);
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork");
@@ -69,6 +79,10 @@ int main(int argc, char **argv) {
         perror("exec");
         _exit(127);
     }
+    child = pid;
+    /* パイプの端を持ったままだと、コマンドが出力を閉じても相手に終わりが伝わらない */
+    close(0);
+    close(1);
 
     int status;
     struct rusage ru;

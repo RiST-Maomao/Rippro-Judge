@@ -55,6 +55,37 @@ int main(int argc, char* argv[]) {
           保存するとコンパイルできるか確認します。
         </p>
       </div>
+      <div data-mode="interactive">
+        <label><span>対話する判定プログラム（C++。<code>#include "testlib.h"</code> が使えます）</span>
+          <textarea name="interactor_source" rows="24" class="code" spellcheck="false" placeholder="#include &quot;testlib.h&quot;
+using namespace std;
+
+// 例: 「1〜1000 の数 X を、10 回以内の質問で当てよ」
+//   提出者は「? n」と質問し、X &lt; n なら &lt;、そうでなければ &gt;= を受け取る。分かったら「! n」と答える
+int main(int argc, char* argv[]) {
+    registerInteraction(argc, argv);
+    int x = inf.readInt();                          // inf: 入力ファイル（提出者には見えない）
+    for (int turn = 0; turn &lt;= 10; turn++) {
+        string op = ouf.readToken(&quot;[?!]&quot;);          // ouf: 提出者の出力
+        int n = ouf.readInt(1, 1001);
+        if (op == &quot;!&quot;) {
+            if (n != x) quitf(_wa, &quot;expected %d, found %d&quot;, x, n);
+            quitf(_ok, &quot;found in %d queries&quot;, turn);
+        }
+        cout &lt;&lt; (x &lt; n ? &quot;&lt;&quot; : &quot;&gt;=&quot;) &lt;&lt; endl;     // cout: 提出者の入力になる（endl で flush する）
+    }
+    quitf(_wa, &quot;too many queries&quot;);
+}">{{ problem.interactor_source }}</textarea>
+        </label>
+        <p class="muted small">
+          <code>interactor 入力 出力 想定解の出力</code> の形で実行され、提出プログラムと標準入出力でつながります。
+          終了コード 0 なら AC、1 か 2 なら WA です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
+          2 番目の「出力」（testlib の <code>tout</code>）に書いた内容は判定に使わないので、正誤は必ず <code>quitf</code> で決めてください。
+          テストケースの入力ファイルには、この判定プログラムだけが読む値（上の例なら X）を書きます。出力ファイルは省略できます。
+          やりとりは 1 ケース 1 万往復程度までにしてください（多すぎると、正しい提出でも時間切れになります）。
+          保存するとコンパイルできるか確認します（本番のサーバーでは 1 分ほどかかります）。
+        </p>
+      </div>
     </fieldset>
     <label class="span2">問題文（Markdown。数式は $...$ / $$...$$、画像は ![説明](ファイル名) で書けます）
       <textarea name="statement" rows="18" class="code">{{ problem.statement }}</textarea>
@@ -73,9 +104,13 @@ int main(int argc, char* argv[]) {
 
 {% if not is_new %}
 {% set samples = cases|selectattr("is_sample")|list %}
+{% set interactive = problem.judge_mode == "interactive" %}
 <section class="card" id="samples">
   <h2>サンプル（{{ samples|length }} 件）</h2>
-  <p class="muted small">サンプルは問題ページに「入力例 / 出力例」として表示され、ジャッジでも実行されます。</p>
+  <p class="muted small">
+    サンプルは問題ページに「入力例 / 出力例」として表示され、ジャッジでも実行されます。
+    {% if interactive %}インタラクティブ問題では、入力は判定プログラムに渡す値です。出力は省略できます。やりとりの例は問題文に書いてください。{% endif %}
+  </p>
   {% for c in samples %}
   <form method="post" action="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/update" class="form sample-edit">
     <div class="card-head"><h3>{{ c.name }}</h3>
@@ -104,7 +139,7 @@ int main(int argc, char* argv[]) {
     <h3>サンプルを追加</h3>
     <div class="grid2">
       <label>入力<textarea name="input_text" rows="5" class="code" required></textarea></label>
-      <label>出力<textarea name="output_text" rows="5" class="code" required></textarea></label>
+      <label>出力{% if interactive %}（省略可）{% endif %}<textarea name="output_text" rows="5" class="code" {{ "" if interactive else "required" }}></textarea></label>
     </div>
     <div><button class="btn" type="submit">追加</button></div>
   </form>
@@ -147,8 +182,12 @@ int main(int argc, char* argv[]) {
       <code>input1.txt</code> と <code>output1.txt</code> のように番号で対応付けます。
       <code>xxx.in</code> / <code>xxx.out</code>、zip 内の <code>in/xxx.txt</code> / <code>out/xxx.txt</code> にも対応。
       同じ名前のケースは上書きされます。名前に <code>sample</code> を含むケースは自動でサンプルになります。
+      {% if interactive %}インタラクティブ問題では、入力ファイルだけでも登録できます。{% endif %}
     </p>
-    <div><button class="btn" type="submit">アップロード</button></div>
+    <div class="actions-left">
+      <button class="btn" type="submit">アップロード</button>
+      <a class="btn btn-ghost" href="/admin/problems/{{ problem.id }}/generate">テストケースを自動で生成 →</a>
+    </div>
   </form>
 
   {% if cases %}
@@ -157,9 +196,9 @@ int main(int argc, char* argv[]) {
     <tbody>
     {% for c in cases %}
       <tr>
-        <td><a href="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}">{{ c.name }}</a></td>
-        <td class="num">{{ c.input_data|length }} B</td>
-        <td class="num">{{ c.output_data|length }} B</td>
+        <td><a href="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}">{{ c.name }}</a>{% if c.generated %} <span class="badge">生成</span>{% endif %}</td>
+        <td class="num">{{ sizes[c.id][0] }} B</td>
+        <td class="num">{{ sizes[c.id][1] }} B</td>
         <td>
           <form method="post" action="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/toggle_sample" class="inline">
             {% if c.is_sample %}<span class="verdict v-ac">サンプル</span> <button class="link small">外す</button>

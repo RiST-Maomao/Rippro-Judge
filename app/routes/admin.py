@@ -5,7 +5,7 @@ import functools
 import threading
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from sqlalchemy import delete, func, insert, literal, select, update
+from sqlalchemy import delete, exists, func, insert, literal, select, update
 from sqlalchemy.orm import Session
 
 from .. import config
@@ -13,7 +13,9 @@ from ..auth import hash_password, is_admin, verify_admin_password
 from ..clarifications import all_clarifications, pick_problem, unanswered_counts
 from ..contest import is_frozen, list_contests, list_problems
 from ..db import get_db
-from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, compile_checker
+from ..judge import generate
+from ..judge.checker import EXACT, INTERACTIVE, JUDGE_MODES, SPECIAL, CheckerError, JudgeSpec, compile_checker
+from ..judge.languages import LANGUAGES
 from ..judge.scheduler import cpu_lock
 from ..judge.worker import natural_key, worker
 from ..assets import detect_image_type, sanitize_asset_name
@@ -29,7 +31,8 @@ router = APIRouter(prefix="/admin")
 PREVIEW_BYTES = 4096
 COPIED_PROBLEM_FIELDS = (
     "label", "title", "statement", "editorial", "points", "time_limit_ms", "memory_limit_mb",
-    "judge_mode", "float_tolerance", "checker_source",
+    "judge_mode", "float_tolerance", "checker_source", "interactor_source",
+    "generator_source", "solution_source", "solution_language",
 )
 
 
@@ -290,9 +293,14 @@ def delete_clarification(clarification_id: int, request: Request, db: Session = 
 
 # ---------- 問題 ----------
 
+def _clean_text(text: str) -> str:
+    """改行を LF に揃え、DB（PostgreSQL）に保存できない NUL 文字を除く。"""
+    return text.replace("\r\n", "\n").replace("\0", "")
+
+
 def _problem_form_values(
     label, title, statement, points, time_limit_ms, memory_limit_mb,
-    judge_mode=EXACT, float_tolerance=1e-6, checker_source="", editorial="",
+    judge_mode=EXACT, float_tolerance=1e-6, checker_source="", interactor_source="", editorial="",
 ):
     label, title = label.strip(), title.strip()
     if not label or not title:
@@ -310,24 +318,28 @@ def _problem_form_values(
     checker_source = checker_source.replace("\r\n", "\n")
     if judge_mode == SPECIAL and not checker_source.strip():
         raise ValueError("特別ジャッジにする場合は判定プログラムを入力してください。")
+    interactor_source = _clean_text(interactor_source)
+    if judge_mode == INTERACTIVE and not interactor_source.strip():
+        raise ValueError("インタラクティブにする場合は、対話する判定プログラムを入力してください。")
     return dict(
         label=label, title=title, statement=statement.replace("\r\n", "\n"), points=points,
         time_limit_ms=time_limit_ms, memory_limit_mb=memory_limit_mb,
         judge_mode=judge_mode, float_tolerance=float_tolerance, checker_source=checker_source,
-        editorial=editorial.replace("\r\n", "\n"),
+        interactor_source=interactor_source, editorial=editorial.replace("\r\n", "\n"),
     )
 
 
 def _check_checker_compiles(request: Request, problem: Problem) -> None:
-    """特別ジャッジの判定プログラムがコンパイルできるか確かめ、結果を表示する。"""
-    if problem.judge_mode != SPECIAL:
+    """特別ジャッジ・インタラクティブの判定プログラムがコンパイルできるか確かめ、結果を表示する。"""
+    spec = JudgeSpec.of(problem)
+    if not spec.uses_program:
         return
     with cpu_lock.low(timeout=120) as acquired:
         if not acquired:
             flash(request, "ジャッジが混雑しているため判定プログラムのコンパイル確認を省略しました。", "info")
             return
         try:
-            compile_checker(problem.checker_source)
+            compile_checker(spec.checker_source)
         except CheckerError as e:
             flash(request, str(e), "error")
             return
@@ -344,7 +356,8 @@ def new_problem_form(contest_id: int, request: Request, db: Session = Depends(ge
     contest = _get_contest(db, contest_id)
     blank = Problem(
         contest_id=contest.id, label="", title="", statement="", points=100, time_limit_ms=2000,
-        memory_limit_mb=256, judge_mode=EXACT, float_tolerance=1e-6, checker_source="", editorial="",
+        memory_limit_mb=256, judge_mode=EXACT, float_tolerance=1e-6, checker_source="", interactor_source="",
+        editorial="",
     )
     return render(request, db, "admin/problem_form.html", contest=contest, problem=blank, is_new=True)
 
@@ -362,6 +375,7 @@ def create_problem(
     judge_mode: str = Form(EXACT),
     float_tolerance: float = Form(1e-6),
     checker_source: str = Form(""),
+    interactor_source: str = Form(""),
     editorial: str = Form(""),
     db: Session = Depends(get_db),
 ):
@@ -370,7 +384,7 @@ def create_problem(
     try:
         values = _problem_form_values(
             label, title, statement, points, time_limit_ms, memory_limit_mb,
-            judge_mode, float_tolerance, checker_source, editorial,
+            judge_mode, float_tolerance, checker_source, interactor_source, editorial,
         )
     except ValueError as e:
         flash(request, str(e), "error")
@@ -397,8 +411,13 @@ def edit_problem_form(problem_id: int, request: Request, db: Session = Depends(g
         return r
     problem = _get_problem(db, problem_id)
     cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
+    sizes = db.execute(
+        select(Testcase.id, func.length(Testcase.input_data), func.length(Testcase.output_data))
+        .where(Testcase.problem_id == problem_id)
+    )
     return render(
         request, db, "admin/problem_form.html", contest=problem.contest, problem=problem, is_new=False, cases=cases,
+        sizes={case_id: (inp, out) for case_id, inp, out in sizes},
         copy_targets=[c for c in list_contests(db, admin=True) if c.id != problem.contest_id],
     )
 
@@ -416,6 +435,7 @@ def update_problem(
     judge_mode: str = Form(EXACT),
     float_tolerance: float = Form(1e-6),
     checker_source: str = Form(""),
+    interactor_source: str = Form(""),
     editorial: str = Form(""),
     db: Session = Depends(get_db),
 ):
@@ -425,14 +445,13 @@ def update_problem(
     try:
         values = _problem_form_values(
             label, title, statement, points, time_limit_ms, memory_limit_mb,
-            judge_mode, float_tolerance, checker_source, editorial,
+            judge_mode, float_tolerance, checker_source, interactor_source, editorial,
         )
     except ValueError as e:
         flash(request, str(e), "error")
         return redirect(f"/admin/problems/{problem_id}")
-    mode_changed = (problem.judge_mode, problem.float_tolerance, problem.checker_source) != (
-        values["judge_mode"], values["float_tolerance"], values["checker_source"]
-    )
+    judging = ("judge_mode", "float_tolerance", "checker_source", "interactor_source")
+    mode_changed = any(getattr(problem, k) != values[k] for k in judging)
     for k, v in values.items():
         setattr(problem, k, v)
     db.commit()
@@ -457,7 +476,7 @@ def copy_problem(problem_id: int, request: Request, contest_id: int = Form(...),
     db.flush()
     # テストケースは大きいことがあるので、サーバーのメモリに読み込まず DB の中で複製する
     for model, columns in (
-        (Testcase, ("name", "input_data", "output_data", "is_sample")),
+        (Testcase, ("name", "input_data", "output_data", "is_sample", "generated")),
         (ProblemAsset, ("name", "content_type", "data")),
     ):
         source = select(literal(copied.id), *(getattr(model, c) for c in columns)).where(model.problem_id == problem.id)
@@ -496,7 +515,7 @@ def upload_testcases(
     problem = _get_problem(db, problem_id)
     raw = [(f.filename or "", f.file.read()) for f in files if f.filename]
     try:
-        pairs, warnings = collect(raw)
+        pairs, warnings = collect(raw, output_optional=problem.judge_mode == INTERACTIVE)
     except Exception as e:  # 壊れた zip など
         flash(request, f"読み込みに失敗しました: {e}", "error")
         return redirect(f"/admin/problems/{problem_id}")
@@ -507,6 +526,7 @@ def upload_testcases(
         if name in existing:
             existing[name].input_data, existing[name].output_data = inp, out
             existing[name].is_sample = existing[name].is_sample or sample
+            existing[name].generated = False
         else:
             problem.testcases.append(Testcase(name=name, input_data=inp, output_data=out, is_sample=sample))
     db.commit()
@@ -619,9 +639,86 @@ def toggle_sample(problem_id: int, case_id: int, request: Request, db: Session =
         return r
     case = _get_case(db, problem_id, case_id)
     case.is_sample = not case.is_sample
+    case.generated = False  # サンプルにしたケースが、テストケースの生成し直しで消えないようにする
     db.commit()
     flash(request, f"ケース {case.name} を{'サンプルにしました' if case.is_sample else 'サンプルから外しました'}。", "success")
     return redirect(f"/admin/problems/{problem_id}#samples")
+
+
+# ---------- テストケースの生成 ----------
+
+@router.get("/problems/{problem_id}/generate")
+def generate_form(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    job = generate.latest_job(problem_id)
+    return render(
+        request, db, "admin/generate.html", contest=problem.contest, problem=problem, job=job,
+        KINDS=generate.KINDS, TEMPLATES=generate.TEMPLATES, MAX_COUNT=generate.MAX_COUNT,
+        counts=job.form_counts if job else {key: kind.count for key, kind in generate.KINDS.items()},
+        generated_count=db.scalar(
+            select(func.count()).select_from(Testcase).where(Testcase.problem_id == problem_id, Testcase.generated)
+        ),
+        has_submissions=db.scalar(select(exists().where(Submission.problem_id == problem_id))),
+    )
+
+
+@router.post("/problems/{problem_id}/generate")
+def generate_testcases(
+    problem_id: int,
+    request: Request,
+    generator_source: str = Form(""),
+    solution_source: str = Form(""),
+    solution_language: str = Form("cpp"),
+    count_min: int = Form(0),
+    count_small: int = Form(0),
+    count_random: int = Form(0),
+    count_edge: int = Form(0),
+    count_max: int = Form(0),
+    count_large: int = Form(0),
+    action: str = Form("trial"),
+    db: Session = Depends(get_db),
+):
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    url, trial = f"/admin/problems/{problem_id}/generate", action != "generate"
+    generator_source, solution_source = _clean_text(generator_source), _clean_text(solution_source)
+    if max(len(generator_source.encode()), len(solution_source.encode())) > config.MAX_SOURCE_BYTES:
+        flash(request, f"コードが大きすぎます（上限 {config.MAX_SOURCE_BYTES // 1024} KB）。", "error")
+        return redirect(url)
+    if solution_language not in LANGUAGES:
+        flash(request, "言語が不正です。", "error")
+        return redirect(url)
+    problem.generator_source, problem.solution_source = generator_source, solution_source
+    problem.solution_language = solution_language
+    db.commit()
+
+    counts = {
+        "min": count_min, "small": count_small, "random": count_random,
+        "edge": count_edge, "max": count_max, "large": count_large,
+    }
+    error = None
+    if not generator_source.strip():
+        error = "入力を作るコードを書いてください。"
+    elif not all(0 <= n <= generate.MAX_COUNT for n in counts.values()) or not any(counts.values()):
+        error = f"作る個数は、1 種類につき 0〜{generate.MAX_COUNT} 件で、合わせて 1 件以上にしてください。"
+    elif not trial and not solution_source.strip() and problem.judge_mode != INTERACTIVE:
+        error = "想定解を入力してください（出力を作るのに使います）。"
+    elif not generate.start(problem_id, counts, trial=trial):
+        error = "ほかのテストケースを生成しています。終わってから、もう一度押してください。"
+    if error:
+        flash(request, error, "error")
+    return redirect(url)
+
+
+@router.post("/problems/{problem_id}/generate/cancel")
+def cancel_generation(problem_id: int, request: Request):
+    if r := _guard(request):
+        return r
+    generate.cancel(problem_id)
+    return redirect(f"/admin/problems/{problem_id}/generate")
 
 
 # ---------- 問題文の画像 ----------
@@ -778,7 +875,7 @@ def _rejudge(db: Session, where) -> int:
         db.execute(
             update(Submission)
             .where(Submission.id.in_(ids))
-            .values(status=WJ, time_ms=None, judged_at=None, compile_message="")
+            .values(status=WJ, time_ms=None, judged_at=None, compile_message="", cases_left=0)
         )
         db.commit()
         worker.wake()

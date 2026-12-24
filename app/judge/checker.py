@@ -4,6 +4,7 @@
 - float   … 空白区切りで値を比べ、数値は絶対誤差か相対誤差が許容値以下なら一致とみなす
 - special … 作問者が書いた判定プログラム（testlib の checker と同じ形式）で判定する
             `checker 入力 提出者の出力 想定解の出力` を実行し、終了コード 0 なら AC、1/2 なら WA。
+- interactive … 提出プログラムと対話しながら判定するプログラムを作問者が書く（interactive.py）
 """
 from __future__ import annotations
 
@@ -20,11 +21,12 @@ from pathlib import Path
 
 from .. import config
 
-EXACT, FLOAT, SPECIAL = "exact", "float", "special"
+EXACT, FLOAT, SPECIAL, INTERACTIVE = "exact", "float", "special", "interactive"
 JUDGE_MODES = {
     EXACT: "完全一致",
     FLOAT: "誤差許容（小数）",
     SPECIAL: "特別ジャッジ（判定プログラム）",
+    INTERACTIVE: "インタラクティブ（対話する判定プログラム）",
 }
 
 CHECKER_TIME_LIMIT_SEC = 10
@@ -36,11 +38,16 @@ CHECKER_COMPILE_TIMEOUT_SEC = 120  # testlib.h は重いので長めに取る
 class JudgeSpec:
     mode: str = EXACT
     tolerance: float = 1e-6
-    checker_source: str = ""
+    checker_source: str = ""  # 判定プログラム（special / interactive）
 
     @classmethod
     def of(cls, problem) -> JudgeSpec:
-        return cls(problem.judge_mode or EXACT, problem.float_tolerance or 0.0, problem.checker_source or "")
+        source = problem.interactor_source if problem.judge_mode == INTERACTIVE else problem.checker_source
+        return cls(problem.judge_mode or EXACT, problem.float_tolerance or 0.0, source or "")
+
+    @property
+    def uses_program(self) -> bool:
+        return self.mode in (SPECIAL, INTERACTIVE)
 
 
 class CheckerError(Exception):
@@ -172,8 +179,28 @@ class Judge:
     def __init__(self, spec: JudgeSpec) -> None:
         self.spec = spec
         self._binary: Path | None = None
-        if spec.mode == SPECIAL:
+        if spec.uses_program:
             self._binary = compile_checker(spec.checker_source)
+
+    def run(
+        self, ws, lang, input_data: bytes, expected: bytes, time_limit_ms: int, memory_mb: int,
+        *, record=False, stop=None,
+    ):
+        """プログラムを 1 ケース実行して判定する。status が AC / WA / TLE / MLE / RE の ExecResult を返す。
+
+        record なら、インタラクティブ問題のやりとりを記録する。stop が True を返したら中断し、STOPPED を返す。
+        """
+        from .interactive import interact
+        from .sandbox import execute
+
+        if self.spec.mode == INTERACTIVE:
+            return interact(
+                ws, lang, self._binary, input_data, expected, time_limit_ms, memory_mb, record=record, stop=stop,
+            )
+        res = execute(ws, lang, input_data, time_limit_ms, memory_mb, stop=stop)
+        if res.status == "OK":
+            res.status = "AC" if self.accepts(ws, input_data, res.output, expected) else "WA"
+        return res
 
     def accepts(self, ws, input_data: bytes, output: bytes, expected: bytes) -> bool:
         if self.spec.mode == FLOAT:

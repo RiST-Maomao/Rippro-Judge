@@ -136,10 +136,15 @@ class Problem(Base):
     points: Mapped[int] = mapped_column(Integer, default=100)
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
-    # 判定方法: exact（完全一致）/ float（誤差許容）/ special（特別ジャッジ）
+    # 判定方法: exact（完全一致）/ float（誤差許容）/ special（特別ジャッジ）/ interactive（インタラクティブ）
     judge_mode: Mapped[str] = mapped_column(String(16), default="exact")
     float_tolerance: Mapped[float] = mapped_column(Float, default=1e-6)  # 絶対誤差・相対誤差の許容値
     checker_source: Mapped[str] = mapped_column(Text, default="")  # 特別ジャッジの C++ ソース（testlib 可）
+    interactor_source: Mapped[str] = mapped_column(Text, default="")  # インタラクティブ問題の判定プログラム（同上）
+    # テストケースの自動生成（judge/generate.py）: 入力を作る Python のコードと、出力を作る想定解
+    generator_source: Mapped[str] = mapped_column(Text, default="")
+    solution_source: Mapped[str] = mapped_column(Text, default="")
+    solution_language: Mapped[str] = mapped_column(String(32), default="cpp")
 
     contest: Mapped[Contest] = relationship(back_populates="problems")
     testcases: Mapped[list[Testcase]] = relationship(
@@ -177,10 +182,13 @@ class Testcase(Base):
     problem_id: Mapped[int] = mapped_column(ForeignKey("problem.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     # Render 無料プランは永続ディスクが無いので、テストケースも DB に保存する。
-    input_data: Mapped[bytes] = mapped_column(LargeBinary)
-    output_data: Mapped[bytes] = mapped_column(LargeBinary)
+    # 大きいことがあるので、使うときにだけ読み込む（問題ページを開くたびに全ケースを読み込むと、メモリが足りなくなる）。
+    input_data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True, deferred_group="data")
+    output_data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True, deferred_group="data")
     # サンプル（問題ページに入力例・出力例として表示し、コードテストで使う）。ジャッジでも実行される。
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+    # サイトで自動生成したケース（生成し直すと、まとめて入れ替わる）
+    generated: Mapped[bool] = mapped_column(Boolean, default=False)
 
     problem: Mapped[Problem] = relationship(back_populates="testcases")
 
@@ -203,6 +211,8 @@ class Submission(Base):
     time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     memory_kb: Mapped[int | None] = mapped_column(Integer, nullable=True)
     compile_message: Mapped[str] = mapped_column(Text, default="")
+    # 結果（status）は決まったが、まだ実行していないテストケースの数
+    cases_left: Mapped[int] = mapped_column(Integer, default=0, index=True)
 
     team: Mapped[Team] = relationship(back_populates="submissions")
     user: Mapped[User | None] = relationship()

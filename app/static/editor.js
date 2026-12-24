@@ -222,7 +222,7 @@
       return;
     }
     const results = data.results;
-    const judged = results.filter((r) => r.expected !== null);
+    const judged = results.filter((r) => r.expected !== null || r.dialog !== null);
     let html = "";
     if (judged.length) {
       const ac = judged.filter((r) => r.verdict === "AC").length;
@@ -234,11 +234,14 @@
       html += `<details class="test-case" ${isOpen}>
         <summary>${verdictBadge(r.verdict)} <strong>${escapeHtml(r.name)}</strong>
           <span class="muted small">${r.time_ms} ms · ${r.memory_kb} KB</span></summary>
-        <div class="test-io ${r.expected !== null ? "three" : "two"}">
+        ${r.dialog !== null ? `<div class="test-io two">
+          <div><h4>ジャッジに渡された値</h4><pre>${escapeHtml(r.input)}</pre></div>
+          <div><h4>やりとり（&gt; があなたの出力、&lt; が受け取った入力）</h4><pre>${escapeHtml(r.dialog || "（何も出力されませんでした。flush を忘れていないか確認してください）")}</pre></div>
+        </div>` : `<div class="test-io ${r.expected !== null ? "three" : "two"}">
           <div><h4>入力</h4><pre>${escapeHtml(r.input)}</pre></div>
           <div><h4>あなたの出力</h4><pre>${escapeHtml(r.output)}</pre></div>
           ${r.expected !== null ? `<div><h4>期待される出力</h4><pre>${escapeHtml(r.expected)}</pre></div>` : ""}
-        </div>
+        </div>`}
       </details>`;
     }
     if (data.compile_message) html += `<details class="test-case"><summary class="muted small">コンパイラの警告</summary><pre class="compile-msg">${escapeHtml(data.compile_message)}</pre></details>`;
