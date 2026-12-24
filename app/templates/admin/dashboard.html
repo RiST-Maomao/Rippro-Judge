@@ -18,15 +18,31 @@
     <label>開始時刻（JST）<input type="datetime-local" name="start_at" value="{{ contest.start_at|input_dt }}"></label>
     <label>終了時刻（JST・空欄なら終了なし）<input type="datetime-local" name="end_at" value="{{ contest.end_at|input_dt }}"></label>
     <label>ペナルティ（誤答 1 回あたりの分数）<input type="number" name="penalty_minutes" value="{{ contest.penalty_minutes }}" min="0" max="1000" required></label>
-    <label class="check"><input type="checkbox" name="visible" {{ 'checked' if contest.visible }} {{ 'disabled' if publish_blocker and not contest.visible }}> 参加者に公開する（コンテスト一覧に表示）</label>
     <label class="check"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> チームの作成・参加を受け付ける</label>
-    {% if publish_blocker %}
-    <p class="flash flash-warn span2">{{ "公開中ですが、" if contest.visible else "まだ公開できません。" }}{{ publish_blocker }}</p>
-    {% endif %}
-    <div class="span2"><button class="btn" type="submit">保存</button>
-      <span class="muted">現在: {{ PHASE_LABELS[phase] }}</span></div>
+    {# Enter キーでは、フォームの最初のボタンが押される。公開してしまわないように、「保存」を先に置く #}
+    <div class="span2"><button class="btn" type="submit">保存</button></div>
+    <div class="span2 publish">
+      <div>
+        {% if contest.visible %}<span class="badge badge-on">公開中</span>{% else %}<span class="badge">非公開</span>{% endif %}
+        <span class="muted small">{{ PHASE_LABELS[phase] }}</span>
+        {% if publish_blocker %}
+        <p class="flash flash-warn">{{ "公開中ですが、" if contest.visible else "まだ公開できません。" }}{{ publish_blocker }}</p>
+        {% else %}
+        <p class="muted small">{{ "参加者のコンテスト一覧に出ています。" if contest.visible else "参加者には見えません。公開すると、参加者のコンテスト一覧に出ます。" }}
+          {%- if phase in ("unset", "before") %}問題は、{{ "開始時刻を設定する" if phase == "unset" else "開始時刻になる" }}まで参加者には見えません。
+          {%- elif not contest.visible %}開始時刻を過ぎているので、問題もすぐに見えるようになります。{% endif %}</p>
+        {% endif %}
+      </div>
+      {% if contest.visible %}
+      {% set effect = "開催中です。非公開にすると、参加者は問題を見ることも提出することもできなくなります。" if phase == "running" else "非公開にすると、参加者からこのコンテストが見えなくなります。" %}
+      {% set republish = "全問のACチェックを済ませるまで、公開し直せません。" if publish_blocker else "" %}
+      <button class="btn btn-ghost" type="submit" name="visible" value="0" onclick="return confirm('{{ effect }}{{ republish }}よろしいですか？')">非公開にする</button>
+      {% else %}
+      <button class="btn" type="submit" name="visible" value="1">公開する</button>
+      {% endif %}
+    </div>
   </form>
-  <p class="muted small">公開できるのは、すべての問題がACチェック済みのときだけです。開始前は参加者に問題が公開されません。非公開のコンテストは参加者には見えません。管理者は開始前や非公開でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
+  <p class="muted small">管理者は開始前や非公開でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
 </section>
 
 <section class="card">

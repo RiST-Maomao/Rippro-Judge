@@ -77,6 +77,11 @@ textarea.code, .code-block, .code { font-family: ui-monospace, "Cascadia Code", 
 .card-inner h3 { margin: 0; font-size: 1rem; }
 .join-code { font-size: 1.1rem; letter-spacing: .12em; font-weight: 700; }
 
+/* コンテストの公開・非公開 */
+.publish { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding-top: 14px; border-top: 1px solid var(--line); }
+.publish p { margin: .4rem 0 0; }
+.publish .btn { flex-shrink: 0; }
+
 /* flash */
 .flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 10px; border: 1px solid; }
 .flash-info { background: #eef4ff; border-color: #c7d7fe; }

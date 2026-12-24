@@ -659,8 +659,11 @@ def test_publish_requires_ac_check(admin):
         with SessionLocal() as db:
             return db.get(Contest, cid).visible
 
+    def save(**data):
+        return admin.post(f"/admin/contests/{cid}", data={"name": "公開前のコンテスト", **data}).text
+
     def publish(**data):
-        return admin.post(f"/admin/contests/{cid}", data={"name": "公開前のコンテスト", "visible": "on", **data}).text
+        return save(visible="1", **data)
 
     def badge(client, path="/") -> str:
         """一覧の、このコンテストの行。"""
@@ -670,6 +673,7 @@ def test_publish_requires_ac_check(admin):
     assert "問題 0 問" in badge(admin) and f'href="/admin/contests/{cid}">編集</a>' in badge(admin)
     page = publish(penalty_minutes="7")
     assert "公開できませんでした。問題が 1 問もありません。" in page and "まだ公開できません。" in page and not visible()
+    assert "設定を保存しました" in page and "公開しました" not in page
     with SessionLocal() as db:
         assert db.get(Contest, cid).penalty_minutes == 7
 
@@ -681,15 +685,29 @@ def test_publish_requires_ac_check(admin):
     assert "ACチェックが済んでいない問題があります（B）。" in publish() and not visible()
     set_check(b, AC)
     assert "全 2 問 ACチェック済み" in badge(admin)
-    assert "公開できません" not in publish() and visible()
+    page = save()  # 設定を保存しただけでは公開されない
+    assert not visible() and ">公開する</button>" in page and ">非公開にする</button>" not in page
+    page = publish()
+    assert "コンテストを公開しました" in page and "公開できません" not in page and visible()
+    assert ">公開する</button>" not in page and ">非公開にする</button>" in page  # 公開中は、ボタンが入れ替わる
+    save()
+    assert visible()
 
     # 公開した後は、ケースを直して AC チェックが外れても公開したままにし、作問者に知らせる
     r = admin.post(f"/admin/problems/{b}", headers=JSON, data=case(1, "01", "1", "2"))
     assert any("済んでいないまま公開中" in m for _, m in r.json()["messages"])
-    assert "公開できませんでした" not in publish() and visible()
+    assert "公開中ですが、ACチェックが済んでいない問題があります（B）。" in save() and visible()
     # 状況と編集ボタンは、参加者には見えない
     kate = user_client("kate@example.com", "Kate")
     assert "ACチェック" not in badge(kate) and "編集" not in badge(kate)
+
+    # 非公開にするのはいつでもできるが、公開し直すにはまた全問の AC チェックが要る
+    page = save(visible="0", penalty_minutes="9")
+    assert "コンテストを非公開にしました" in page and ">公開する</button>" in page and not visible()
+    assert kate.get(f"/contests/{cid}").status_code == 404
+    with SessionLocal() as db:
+        assert db.get(Contest, cid).penalty_minutes == 9
+    assert "公開できませんでした。ACチェックが済んでいない問題があります（B）。" in publish() and not visible()
 
 
 def test_case_names(admin):

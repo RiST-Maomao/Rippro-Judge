@@ -130,7 +130,7 @@ def update_contest(
     start_at: str = Form(""),
     end_at: str = Form(""),
     registration_open: str | None = Form(None),
-    visible: str | None = Form(None),
+    visible: bool | None = Form(None),  # 「公開する」「非公開にする」を押したときだけ送られる
     penalty_minutes: int = Form(5),
     db: Session = Depends(get_db),
 ):
@@ -151,12 +151,16 @@ def update_contest(
     contest.start_at = start
     contest.end_at = end
     contest.registration_open = registration_open is not None
-    # すでに公開しているコンテストは、後から AC チェックが外れても公開したままにする（開催中に参加者から見えなくならないように）
-    blocker = "" if visible is None or contest.visible else _publish_blocker(list_problems(db, contest.id))
-    contest.visible = visible is not None and not blocker
     contest.penalty_minutes = max(0, min(penalty_minutes, 1000))
+    # 確かめるのは公開するときだけ。後から AC チェックが外れても公開したままにする（開催中に参加者から見えなくならないように）
+    blocker = _publish_blocker(list_problems(db, contest.id)) if visible and not contest.visible else ""
+    if visible is not None and not blocker:
+        contest.visible = visible
     db.commit()
-    flash(request, "コンテスト設定を保存しました。", "success")
+    if visible is None or blocker:
+        flash(request, "コンテスト設定を保存しました。", "success")
+    else:
+        flash(request, f"設定を保存し、コンテストを{'公開しました' if visible else '非公開にしました'}。", "success")
     if blocker:
         flash(request, f"公開できませんでした。{blocker}", "error")
     return back
