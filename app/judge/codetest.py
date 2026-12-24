@@ -72,7 +72,8 @@ def run_tests(
                 verdict = "IE"
             else:
                 try:
-                    verdict = "AC" if judge.accepts(ws, input_data, res.output, expected) else "WA"
+                    ok, _ = judge.accepts(ws, input_data, res.output, expected)
+                    verdict = "AC" if ok else "WA"
                 except CheckerError:
                     verdict = "IE"
             outcome.results.append(TestCaseResult(

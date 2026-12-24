@@ -16,3 +16,11 @@
 {%- elif status %}<span class="badge badge-ng">ACチェック失敗（{{ status }}）</span>
 {%- else %}<span class="badge">ACチェック未完了</span>{% endif %}
 {%- endmacro %}
+
+{# コンテストの全問が AC チェック済みか（管理者用）。counts は count_problems の (問題数, チェック済みの数) #}
+{% macro contest_check_badge(counts) -%}
+{% set total, checked = counts or (0, 0) %}
+{%- if not total %}<span class="badge">問題 0 問</span>
+{%- elif checked == total %}<span class="badge badge-on">全 {{ total }} 問 ACチェック済み</span>
+{%- else %}<span class="badge badge-ng">ACチェック {{ checked }} / {{ total }} 問</span>{% endif %}
+{%- endmacro %}

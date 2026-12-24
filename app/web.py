@@ -44,6 +44,13 @@ def static_url(name: str) -> str:
 
 templates.env.globals["static_url"] = static_url
 
+
+def format_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    return f"{size / 1024:.1f} KB" if size < 1024 ** 2 else f"{size / 1024 ** 2:.1f} MB"
+
+
 SAMPLE_PREVIEW_LINES = 20
 SAMPLE_PREVIEW_BYTES = 1000
 
@@ -58,11 +65,25 @@ def sample_preview(data: bytes) -> dict:
         if len(head) > SAMPLE_PREVIEW_BYTES:
             head = head[:SAMPLE_PREVIEW_BYTES]
         text = head + "\n…"
-    size = f"{len(data) / 1024:.1f} KB" if len(data) >= 1024 else f"{len(data)} B"
-    return {"text": text, "truncated": truncated, "lines": len(lines), "size": size}
+    return {"text": text, "truncated": truncated, "lines": len(lines), "size": format_size(len(data))}
 
 
 templates.env.globals["sample_preview"] = sample_preview
+
+EDITABLE_CASE_BYTES = 100_000
+
+
+def editable_text(data: bytes) -> str | None:
+    """作問画面の欄に入れる文字列。大きいものや、文字として読めないものは None（欄では直せない）。"""
+    if len(data) > EDITABLE_CASE_BYTES:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+templates.env.filters["editable_text"] = editable_text
 
 
 def flash(request: Request, message: str, category: str = "info") -> None:

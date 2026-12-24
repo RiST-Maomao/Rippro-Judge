@@ -2,35 +2,32 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from starlette.datastructures import FormData
 
 from .. import config
 from ..assets import detect_image_type, sanitize_asset_name
 from ..auth import hash_password, is_admin, verify_admin_password
-from ..contest import list_contests, list_problems, list_samples
+from ..contest import count_problems, list_contests, list_problems, list_samples
 from ..db import get_db
 from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, JudgeSpec, rejected_samples
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
-from ..judge.worker import natural_key, worker
+from ..judge.worker import case_args, natural_key, worker
 from ..models import (
-    AC, DEFAULT_MEMORY_LIMIT_MB, DEFAULT_TIME_LIMIT_MS, WJ,
+    AC, DEFAULT_MEMORY_LIMIT_MB, DEFAULT_TIME_LIMIT_MS, PENDING_STATUSES, WJ,
     Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
 )
 from ..statement import STATEMENT_SECTIONS, split_sections
-from ..testcase_upload import collect
 from ..timeutil import parse_jst_input
 from ..web import flash, redirect, render, templates
 
 router = APIRouter(prefix="/admin")
-
-PREVIEW_BYTES = 4096
-MAX_UPLOAD_WARNINGS = 10  # テストケースの登録で表示する警告の数
 
 
 def _guard(request: Request):
@@ -71,10 +68,9 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         return r
     contests = list_contests(db, admin=True)
     team_counts = dict(db.execute(select(Team.contest_id, func.count()).group_by(Team.contest_id)).all())
-    problem_counts = dict(db.execute(select(Problem.contest_id, func.count()).group_by(Problem.contest_id)).all())
     return render(
         request, db, "admin/contests.html", contests=contests,
-        team_counts=team_counts, problem_counts=problem_counts,
+        team_counts=team_counts, problem_counts=count_problems(db),
         user_count=db.scalar(select(func.count()).select_from(User)),
     )
 
@@ -90,7 +86,7 @@ def create_contest(request: Request, name: str = Form(""), db: Session = Depends
     contest = Contest(name=name[:200], registration_open=True, penalty_minutes=5, visible=False)
     db.add(contest)
     db.commit()
-    flash(request, f"コンテスト「{contest.name}」を作成しました（非公開）。時刻と問題を設定してから公開してください。", "success")
+    flash(request, f"コンテスト「{contest.name}」を作成しました（非公開）。時刻と問題を設定し、ACチェックを済ませてから公開してください。", "success")
     return redirect(f"/admin/contests/{contest.id}")
 
 
@@ -117,6 +113,7 @@ def contest_dashboard(contest_id: int, request: Request, db: Session = Depends(g
     return render(
         request, db, "admin/dashboard.html", contest=contest,
         problems=problems,
+        publish_blocker=_publish_blocker(problems),
         case_counts=case_counts,
         team_count=db.scalar(select(func.count()).select_from(Team).where(Team.contest_id == contest.id)),
         submission_count=db.scalar(
@@ -154,39 +151,23 @@ def update_contest(
     contest.start_at = start
     contest.end_at = end
     contest.registration_open = registration_open is not None
-    # 公開するときに AC チェックが済んでいない問題があれば、ほかの設定だけを保存して、公開は確認画面で決めてもらう
-    confirm = visible is not None and not contest.visible and bool(_unchecked_problems(db, contest))
-    contest.visible = visible is not None and not confirm
+    # すでに公開しているコンテストは、後から AC チェックが外れても公開したままにする（開催中に参加者から見えなくならないように）
+    blocker = "" if visible is None or contest.visible else _publish_blocker(list_problems(db, contest.id))
+    contest.visible = visible is not None and not blocker
     contest.penalty_minutes = max(0, min(penalty_minutes, 1000))
     db.commit()
     flash(request, "コンテスト設定を保存しました。", "success")
-    return redirect(f"/admin/contests/{contest.id}/publish") if confirm else back
+    if blocker:
+        flash(request, f"公開できませんでした。{blocker}", "error")
+    return back
 
 
-def _unchecked_problems(db: Session, contest: Contest) -> list[Problem]:
-    return [p for p in list_problems(db, contest.id) if p.solution_status != AC]
-
-
-@router.get("/contests/{contest_id}/publish")
-def publish_form(contest_id: int, request: Request, db: Session = Depends(get_db)):
-    """公開の確認。"""
-    if r := _guard(request):
-        return r
-    contest = _get_contest(db, contest_id)
-    if contest.visible:
-        return redirect(f"/admin/contests/{contest.id}")
-    return render(request, db, "admin/publish.html", contest=contest, problems=_unchecked_problems(db, contest))
-
-
-@router.post("/contests/{contest_id}/publish")
-def publish_contest(contest_id: int, request: Request, db: Session = Depends(get_db)):
-    if r := _guard(request):
-        return r
-    contest = _get_contest(db, contest_id)
-    contest.visible = True
-    db.commit()
-    flash(request, f"コンテスト「{contest.name}」を公開しました。", "success")
-    return redirect(f"/admin/contests/{contest.id}")
+def _publish_blocker(problems: list[Problem]) -> str:
+    """公開できないなら、その理由。すべての問題が AC チェック済みのときだけ公開できる。"""
+    if not problems:
+        return "問題が 1 問もありません。"
+    unchecked = [p.label for p in problems if p.solution_status != AC]
+    return f"ACチェックが済んでいない問題があります（{'、'.join(unchecked)}）。" if unchecked else ""
 
 
 @router.post("/contests/{contest_id}/delete")
@@ -221,13 +202,17 @@ _NUMBER_FIELDS = {
     "memory_limit_mb": ("メモリ制限", int),
     "float_tolerance": ("許容誤差", float),
 }
-_SAMPLE_FIELD = re.compile(r"sample-(new)?(\d+)-(input|output|note)")
-_CASE_FIELD = re.compile(r"make_sample|unmake_sample|delete_case|sample-(new)?\d+-(input|output)")
+_CASE_FIELD = re.compile(r"(sample|case)-(new)?(\d+)-(name|input|output|note)")
+MAX_CASE_NAME = 100
 MAX_ASSET_BYTES = 2 * 1024 * 1024
+MAX_FORM_ITEMS = 20_000  # 既定の 1000 では、大量のテストケースをまとめて登録・削除できない
+MAX_TEXT_BYTES = 64 * 1024 * 1024  # 既定の 1 MB では、大きい入力を欄に貼り付けられない
 
 
 async def read_form(request: Request) -> FormData:
-    return await request.form(max_fields=10_000)  # 既定の 1000 では、大量のテストケースをまとめて削除できない
+    if not is_admin(request):  # この後ログイン画面へ移るので、大きいかもしれない中身は読まない
+        return FormData()
+    return await request.form(max_files=MAX_FORM_ITEMS, max_fields=MAX_FORM_ITEMS, max_part_size=MAX_TEXT_BYTES)
 
 
 def _text(form: FormData, name: str) -> str:
@@ -285,61 +270,112 @@ def _apply_fields(problem: Problem, form: FormData) -> None:
         raise ValueError(f"模範解答が大きすぎます（提出と同じく {config.MAX_SOURCE_BYTES // 1024} KB まで）。")
 
 
-def _normalize_case_text(text: str) -> bytes:
-    text = text.replace("\r\n", "\n")
-    if text and not text.endswith("\n"):
-        text += "\n"
-    return text.encode("utf-8")
+def _case_fields(form: FormData) -> tuple[dict[int, dict], list[dict]]:
+    """サンプルとテストケースの欄を、({登録済みのケースの id: 変更する欄}, [新しいケースの欄]) に分ける。
 
-
-def _sample_edits(form: FormData) -> tuple[dict[int, dict[str, str]], list[dict[str, str]]]:
-    """サンプル欄の入力を、({登録済みのケースの id: 変更する欄}, [新しいサンプルの欄]) に分ける。
-
-    欄の名前は、登録済みのケースが sample-<id>-input、新しいサンプルが sample-new<番号>-input
-    （output と note も同様）。何も書かれていない新しいサンプルは無視する。
+    欄の名前は、サンプルが sample-<id>-input、それ以外が case-<id>-input（name・output・note も同様）で、
+    新しいケースは <id> の代わりに new<番号>。入力と出力は、文字の代わりにファイルでもよい。
+    新しいケースの欄には is_sample を加える。何も書かれていない新しいサンプルは無視する。
     """
-    edits: dict[int, dict[str, str]] = {}
-    new: dict[int, dict[str, str]] = {}
+    edits: dict[int, dict] = {}
+    new: dict[tuple[bool, int], dict] = {}
     for key, value in form.multi_items():
-        if m := _SAMPLE_FIELD.fullmatch(key):
-            (new if m[1] else edits).setdefault(int(m[2]), {})[m[3]] = value
-    return edits, [new[n] for n in sorted(new) if any(v.strip() for v in new[n].values())]
+        m = _CASE_FIELD.fullmatch(key)
+        if m is None or not (isinstance(value, str) or value.filename):  # 選んでいないファイル欄は、名前の無いファイルになる
+            continue
+        is_sample, number = m[1] == "sample", int(m[3])
+        fields = new.setdefault((is_sample, number), {}) if m[2] else edits.setdefault(number, {})
+        fields[m[4]] = value
+    return edits, [
+        {**fields, "is_sample": is_sample} for (is_sample, _), fields in sorted(new.items(), key=lambda item: item[0])
+        if not is_sample or any(not isinstance(v, str) or v.strip() for k, v in fields.items() if k != "name")
+    ]
 
 
-def _edit_sample(case: Testcase, values: dict[str, str]) -> Testcase:
-    if "input" in values:
-        case.input_data = _normalize_case_text(values["input"])
-    if "output" in values:
-        case.output_data = _normalize_case_text(values["output"])
-    if "note" in values:
-        case.note = values["note"].replace("\r\n", "\n").strip()
+def _case_name(fields: dict) -> str:
+    """テスト名。「.txt」は画面で付けるので、書かれていたら除く。"""
+    return fields.get("name", "").strip().removesuffix(".txt").strip()
+
+
+def _case_bytes(value: str | UploadFile) -> bytes:
+    """入力・出力の中身。書いてもファイルを選んでも同じになるように、改行を LF にそろえ、最後にも改行を付ける。"""
+    # 空のファイルは改行だけにする（長さ 0 だと、まだ登録していないことになる）
+    data = value.encode() if isinstance(value, str) else value.file.read() or b"\n"
+    data = data.replace(b"\r\n", b"\n")
+    return data if not data or data.endswith(b"\n") else data + b"\n"
+
+
+def _edit_case(case: Testcase, fields: dict) -> Testcase:
+    if "name" in fields:
+        case.name = _case_name(fields)
+    if "input" in fields:
+        case.input_data = _case_bytes(fields["input"])
+    if "output" in fields:
+        case.output_data = _case_bytes(fields["output"])
+    if "note" in fields:
+        case.note = fields["note"].replace("\r\n", "\n").strip()
     return case
 
 
-def _blank_sample(name: str = "") -> Testcase:
-    return Testcase(name=name, input_data=b"", output_data=b"", note="", is_sample=True)
+def _new_case(is_sample: bool, **values) -> Testcase:
+    return Testcase(**{"name": "", "input_data": b"", "output_data": b"", "note": "", "is_sample": is_sample, **values})
 
 
-def _save_samples(db: Session, problem: Problem, form: FormData) -> None:
-    def cases(ids) -> list[Testcase]:
-        return list(db.scalars(select(Testcase).where(Testcase.problem_id == problem.id, Testcase.id.in_(ids))))
+def _case_names(names: list[str]) -> str:
+    """メッセージに出すテスト名（多ければ途中まで）。"""
+    shown = "、".join(f"{name}.txt" for name in sorted(names, key=natural_key)[:5])
+    return shown + (f" ほか {len(names) - 5} 件" if len(names) > 5 else "")
 
-    for case in cases(_ids(form, "make_sample")):
-        case.is_sample = True
-    for case in cases(_ids(form, "unmake_sample")):
-        case.is_sample = False
 
-    edits, new = _sample_edits(form)
-    saved = [_edit_sample(case, edits[case.id]) for case in cases(edits)]
-    names = db.scalars(select(Testcase.name).where(Testcase.problem_id == problem.id))
-    number = max((int(m[1]) for name in names if (m := re.fullmatch(r"sample(\d+)", name))), default=0)
-    for number, values in enumerate(new, number + 1):
-        case = _edit_sample(_blank_sample(f"sample{number}"), values)
-        case.problem_id = problem.id
-        db.add(case)
-        saved.append(case)
-    if any(not case.output_data.strip() for case in saved):
-        raise ValueError("出力が空のサンプルがあります。出力を入力するか、不要なサンプルは削除してください。")
+def _save_cases(db: Session, problem: Problem, form: FormData) -> list[tuple[str, str]]:
+    """サンプルとテストケースを保存する（削除は済んでいる）。"""
+    in_problem = Testcase.problem_id == problem.id
+    for field, is_sample in (("make_sample", True), ("unmake_sample", False)):
+        if ids := _ids(form, field):
+            db.execute(update(Testcase).where(in_problem, Testcase.id.in_(ids)).values(is_sample=is_sample))
+
+    edits, new = _case_fields(form)
+    # 今の中身は大きいことがあり、使わないので読み込まない
+    cases = db.scalars(
+        select(Testcase).where(in_problem, Testcase.id.in_(edits))
+        .options(defer(Testcase.input_data), defer(Testcase.output_data))
+    ).all()
+
+    renamed = {case.id: _case_name(edits[case.id]) for case in cases if "name" in edits[case.id]}
+    given = [*renamed.values(), *map(_case_name, new)]
+    if "" in given:
+        raise ValueError("テスト名が空のケースがあります。")
+    if too_long := [name for name in given if len(name) > MAX_CASE_NAME]:
+        raise ValueError(f"テスト名は {MAX_CASE_NAME} 文字までにしてください（{_case_names(too_long)}）。")
+    others = db.scalars(select(Testcase.name).where(in_problem, Testcase.id.not_in(renamed)))
+    if repeated := [name for name, count in Counter([*given, *others]).items() if count > 1]:
+        raise ValueError(f"テスト名が重複しています（{_case_names(repeated)}）。")
+
+    for case in cases:
+        if case.id in renamed:
+            case.name = f"/{case.id}"  # 名前を入れ替えるときに途中で重複しないように、いったん仮の名前にする
+    db.flush()
+    for case in cases:
+        _edit_case(case, edits[case.id])
+    db.add_all(_edit_case(_new_case(fields["is_sample"], problem_id=problem.id), fields) for fields in new)
+    db.flush()
+
+    no_output = db.execute(
+        select(Testcase.name, Testcase.is_sample).where(in_problem, func.length(Testcase.output_data) == 0)
+    ).all()
+    if samples := [name for name, is_sample in no_output if is_sample]:
+        raise ValueError(
+            f"出力が空のサンプルがあります（{_case_names(samples)}）。出力を入れるか、不要なサンプルは削除してください。"
+        )
+    messages = []
+    if added := sum(not fields["is_sample"] for fields in new):
+        messages.append(("success", f"テストケースを {added} 件追加しました。"))
+    if no_output and problem.judge_mode != SPECIAL:
+        messages.append((
+            "warn", f"出力が空のテストケースがあります（{_case_names([name for name, _ in no_output])}）。"
+            "特別ジャッジ以外では、すべてのテストケースに出力が必要です。",
+        ))
+    return messages
 
 
 def _save_images(db: Session, problem: Problem, uploads: list[UploadFile]) -> list[tuple[str, str]]:
@@ -367,35 +403,20 @@ def _save_images(db: Session, problem: Problem, uploads: list[UploadFile]) -> li
     return [("success", f"{len(images)} 個の画像を登録しました。")]
 
 
-def _save_testcases(db: Session, problem: Problem, uploads: list[UploadFile]) -> list[tuple[str, str]]:
-    if not uploads:
-        return []
-    try:
-        pairs, warnings = collect([(f.filename, f.file.read()) for f in uploads])
-    except Exception as e:  # 壊れた zip など
-        raise ValueError(f"テストケースを読み込めませんでした: {e}") from e
-    existing = {c.name: c for c in db.scalars(
-        select(Testcase).where(Testcase.problem_id == problem.id, Testcase.name.in_(pairs))
-    )}
-    for name, (inp, out) in pairs.items():
-        sample = "sample" in name.lower()  # 名前に sample を含むケースはサンプルにする
-        if name in existing:
-            existing[name].input_data, existing[name].output_data = inp, out
-            existing[name].is_sample = existing[name].is_sample or sample
-        else:
-            db.add(Testcase(problem_id=problem.id, name=name, input_data=inp, output_data=out, is_sample=sample))
-    messages = [("success" if pairs else "warn", f"{len(pairs)} 個のテストケースを登録しました。")]
-    messages += [("warn", w) for w in warnings[:MAX_UPLOAD_WARNINGS]]
-    if len(warnings) > MAX_UPLOAD_WARNINGS:
-        messages.append(("warn", f"ほか {len(warnings) - MAX_UPLOAD_WARNINGS} 件の警告があります。"))
-    return messages
-
-
 def _judge_settings(problem: Problem) -> tuple:
     """ケースのほかに、模範解答の判定結果を左右するもの。"""
     return (
         problem.time_limit_ms, problem.memory_limit_mb, JudgeSpec.of(problem),
         problem.solution_language, problem.solution_source,
+    )
+
+
+def _cases_changed(form: FormData) -> bool:
+    """判定に関わるケースの変更があるか（テスト名や説明を変えただけなら False）。"""
+    edits, new = _case_fields(form)
+    return bool(
+        new or any(name in form for name in ("make_sample", "unmake_sample", "delete_case"))
+        or any({"input", "output"} & fields.keys() for fields in edits.values())
     )
 
 
@@ -412,7 +433,7 @@ def _update_check(db: Session, problem: Problem, form: FormData, settings_change
         if not _count_cases(db, problem):
             raise ValueError("ACチェックをするには、サンプルかテストケースを登録してください。")
         status = WJ
-    elif settings_changed or _uploads(form, "testcases") or any(_CASE_FIELD.fullmatch(name) for name in form):
+    elif settings_changed or _cases_changed(form):
         status = ""
         if problem.solution_status == AC:
             messages.append(("warn", "判定に関わる変更をしたので、「ACチェック済み」を外しました。もう一度ACチェックをしてください。"))
@@ -438,9 +459,7 @@ def _save_problem(db: Session, problem: Problem, form: FormData) -> list[tuple[s
             if ids := _ids(form, field):
                 db.execute(delete(model).where(model.problem_id == problem.id, model.id.in_(ids)))
         messages = _save_images(db, problem, _uploads(form, "images"))
-        messages += _save_testcases(db, problem, _uploads(form, "testcases"))
-        db.flush()  # 新しいサンプルの番号が、いま登録したケースの名前と重ならないようにする
-        _save_samples(db, problem, form)
+        messages += _save_cases(db, problem, form)
         messages += _update_check(db, problem, form, _judge_settings(problem) != settings_before)
     except ValueError:
         db.rollback()
@@ -453,7 +472,7 @@ def _check_checker(db: Session, problem: Problem) -> list[tuple[str, str]]:
     """特別ジャッジの判定プログラムがコンパイルでき、サンプルの出力を正解と判定するか確かめる。"""
     if problem.judge_mode != SPECIAL:
         return []
-    samples = [(c.name, c.input_data, c.output_data) for c in list_samples(db, problem.id)]
+    samples = case_args(list_samples(db, problem.id))
     with cpu_lock.low(timeout=120) as acquired:
         if not acquired:
             return [("info", "ジャッジが混雑しているため判定プログラムの確認を省略しました。")]
@@ -472,6 +491,17 @@ def _check_checker(db: Session, problem: Problem) -> list[tuple[str, str]]:
             f"サンプル {name} の出力が、判定プログラムで不正解になりました。"
             f"出力か判定プログラムが間違っていないか確認してください。\n{message}".rstrip(),
         ))
+    return messages
+
+
+def _after_save(db: Session, problem: Problem, form: FormData) -> list[tuple[str, str]]:
+    """AC チェックを始める。頼まれていなければ、判定プログラムだけを確かめる（AC チェックはその確認を含む）。"""
+    if "check" in form:
+        worker.wake()
+        return []
+    messages = _check_checker(db, problem)
+    if problem.contest.visible and problem.solution_status not in (AC, *PENDING_STATUSES):
+        messages.append(("warn", "この問題は、ACチェックが済んでいないまま公開中です。「保存してACチェック」で確かめてください。"))
     return messages
 
 
@@ -530,8 +560,7 @@ def create_problem(
     except ValueError as e:
         return _form_result(request, f"/admin/contests/{contest_id}/problems/new", [("error", str(e))], 400)
     messages.insert(0, ("success", f"問題 {problem.label} を作成しました。"))
-    messages += _check_checker(db, problem)
-    worker.wake()  # AC チェックを頼まれていれば始める（判定プログラムの確認より先だと、終わるまで保存が待たされる）
+    messages += _after_save(db, problem, form)
     if not _count_cases(db, problem):
         messages.append(("warn", "テストケースがまだありません。登録するまで提出を判定できません。"))
     return _form_result(request, f"/admin/problems/{problem.id}", messages)
@@ -554,9 +583,9 @@ def edit_problem_form(problem_id: int, request: Request, db: Session = Depends(g
     split = None if any(sections[k] for k in sections if k != "statement") else split_sections(problem.statement)
     # テストケースと画像は大きいことがあるので、一覧には中身を読み込まない
     cases = db.execute(select(
-        Testcase.id, Testcase.name, Testcase.is_sample,
+        Testcase.id, Testcase.name,
         func.length(Testcase.input_data).label("input_size"), func.length(Testcase.output_data).label("output_size"),
-    ).where(Testcase.problem_id == problem_id)).all()
+    ).where(Testcase.problem_id == problem_id, Testcase.is_sample.is_(False))).all()
     assets = db.execute(
         select(ProblemAsset.id, ProblemAsset.name)
         .where(ProblemAsset.problem_id == problem_id).order_by(ProblemAsset.name)
@@ -583,8 +612,7 @@ def update_problem(
     except ValueError as e:
         return _form_result(request, url, [("error", str(e))], 400)
     messages.insert(0, ("success", "問題を保存しました。"))
-    messages += _check_checker(db, problem)
-    worker.wake()  # AC チェックを頼まれていれば始める（判定プログラムの確認より先だと、終わるまで保存が待たされる）
+    messages += _after_save(db, problem, form)
     if JudgeSpec.of(problem) != judge_before and problem.submissions:
         messages.append((
             "info", "判定方法を変更しました。既存の提出に反映するには「この問題の全提出をリジャッジ」を押してください。",
@@ -603,19 +631,23 @@ def preview_problem(
     problem = _new_problem()
     problem.id = problem_id
     _read_fields(problem, form)  # 入力途中で数として読めない項目は、初期値で表示する
-    edits, new = _sample_edits(form)
+    edits, new = _case_fields(form)
     stored = []
     if problem_id is not None:
         stored = list_samples(db, problem_id, include=_ids(form, "make_sample"))
     removed = _ids(form, "delete_case") | _ids(form, "unmake_sample")
     # DB のケースを書き換えないよう、写しを作って変更を反映する
     samples = [
-        _edit_sample(
-            Testcase(id=c.id, input_data=c.input_data, output_data=c.output_data, note=c.note), edits.get(c.id, {})
+        _edit_case(
+            _new_case(
+                True, id=c.id, name=c.name, input_data=c.input_data, output_data=c.output_data, note=c.note,
+            ),
+            edits.get(c.id, {}),
         )
         for c in stored if c.id not in removed
     ]
-    samples += [_edit_sample(_blank_sample(), values) for values in new]
+    samples += [_edit_case(_new_case(True), fields) for fields in new if fields["is_sample"]]
+    samples.sort(key=lambda c: natural_key(c.name))
     return templates.TemplateResponse(request, "_problem.html", {"problem": problem, "samples": samples})
 
 
@@ -641,21 +673,14 @@ def delete_problem(problem_id: int, request: Request, db: Session = Depends(get_
 
 
 @router.get("/problems/{problem_id}/testcases/{case_id}")
-def view_testcase(problem_id: int, case_id: int, request: Request, db: Session = Depends(get_db)):
+def testcase_fields(problem_id: int, case_id: int, request: Request, db: Session = Depends(get_db)):
+    """登録済みのテストケースの、入力と出力の欄（作問画面が、カードを開いたときに読み込む）。"""
     if r := _guard(request):
         return r
     case = db.get(Testcase, case_id)
     if case is None or case.problem_id != problem_id:
         raise HTTPException(404)
-
-    def preview(b: bytes) -> str:
-        text = b[:PREVIEW_BYTES].decode("utf-8", errors="replace")
-        return text + ("\n...(省略)" if len(b) > PREVIEW_BYTES else "")
-
-    return render(
-        request, db, "admin/testcase.html", contest=case.problem.contest, case=case, problem=case.problem,
-        input_preview=preview(case.input_data), output_preview=preview(case.output_data),
-    )
+    return HTMLResponse(templates.env.get_template("admin/_case.html").module.case_fields("case", case.id, case))
 
 
 # ---------- チーム（コンテストごと）・アカウント（共通） ----------

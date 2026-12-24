@@ -102,6 +102,7 @@ textarea.code, .code-block, .code { font-family: ui-monospace, "Cascadia Code", 
 td.label, span.label { font-weight: 700; }
 tr.solved td { background: #f3fbf5; }
 .scroll-x { overflow-x: auto; }
+.scroll-x a { white-space: nowrap; }
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
 .meta { color: var(--muted); }
@@ -192,10 +193,13 @@ tr.solved td { background: #f3fbf5; }
 .judge-note { color: var(--primary); font-weight: 600; }
 
 /* ---------- コンテスト一覧 ---------- */
-.badge { display: inline-block; padding: .05em .5em; border-radius: 999px; font-size: .75rem; background: #eef0f3; color: var(--muted); font-weight: 600; vertical-align: middle; }
+.badge { display: inline-block; padding: .05em .5em; border-radius: 999px; font-size: .75rem; background: #eef0f3; color: var(--muted); font-weight: 600; vertical-align: middle; white-space: nowrap; }
 .badge-on { background: #e6f4ea; color: var(--ac); }
 .badge-ng { background: var(--ng-bg); color: var(--ng); }
 .contest-list td { vertical-align: middle; }
+.contest-list .btn { margin: 2px 0; white-space: nowrap; }
+@media (min-width: 701px) { .contest-list .buttons { white-space: nowrap; } }
+a.plain { text-decoration: none; }
 
 /* ---------- 作問画面（編集だけ・編集とプレビューを並べる・プレビューだけ、の 3 通りの表示） ---------- */
 main.wrap:has([data-view=both]) { max-width: 1760px; } /* 1 つだけ表示するときは、問題ページと同じ幅 */
@@ -233,18 +237,39 @@ html:has(#problem-form) { scroll-padding: 104px 0 90px; } /* 入力中の行が�
 #statement-form .field { margin-top: 14px; }
 #statement-form .field-head label { font-size: 1rem; }
 #statement-form .field:not(:has(textarea:placeholder-shown)) [data-use-example] { visibility: hidden; }
-.md-toolbar { position: sticky; top: 48px; z-index: 2; display: flex; flex-wrap: wrap; gap: .3rem; padding: .4rem 0; background: var(--card); }
+.md-toolbar { position: sticky; top: 48px; z-index: 2; display: flex; flex-direction: column; gap: .3rem; padding: .4rem 0; background: var(--card); }
+.md-toolbar > div { display: flex; flex-wrap: wrap; gap: .3rem; }
 .md-toolbar button { font: inherit; font-size: .85rem; padding: .25em .7em; border: 1px solid #cfd4da; border-radius: 6px; background: #fff; cursor: pointer; }
+.md-toolbar .math-parts button { min-width: 2.4em; padding: .1em .5em; }
 .md-toolbar button:hover { background: #f1f3f5; }
 .help { margin-top: 12px; }
 .help summary { cursor: pointer; }
 .help ul { margin: .4rem 0 0; padding-left: 1.4em; }
-.sample-card { display: flex; flex-direction: column; gap: .6rem; border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem 1rem; margin-bottom: .75rem; }
-.sample-card h3 { margin: 0; font-size: 1rem; }
-.sample-card pre { margin: 0; max-height: 200px; overflow: auto; background: #f6f8fa; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
-.row-actions { display: inline-flex; gap: 1rem; }
-.sample-card:has([name=delete_case]:checked), .asset:has([name=delete_image]:checked) { opacity: .5; border-style: dashed; }
-.case-table tr:has([name=delete_case]:checked) td:not(:last-child) { opacity: .45; text-decoration: line-through; }
+.sample-card, .case-card { border: 1px solid var(--line); border-radius: 8px; margin-bottom: .75rem; }
+.sample-card { display: flex; flex-direction: column; gap: .6rem; padding: .75rem 1rem 1rem; }
+.case-card { padding: .5rem 1rem; margin-bottom: .4rem; }
+.case-card .case-body { padding: .6rem 0 .4rem; }
+.sample-card:has([name=delete_case]:checked), .case-card:has([name=delete_case]:checked), .asset:has([name=delete_image]:checked) { opacity: .5; border-style: dashed; }
+.case-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.case-head .link { text-align: left; }
+.form label.case-name { flex-direction: row; align-items: center; gap: .2rem; font-weight: normal; color: var(--muted); }
+.case-name input { width: 11em; padding: .25em .5em; font-weight: 600; color: var(--text); }
+.row-actions { display: inline-flex; gap: .8rem; margin-left: auto; }
+[data-toggle-case]::before { content: "▸ "; }
+[data-toggle-case][aria-expanded=true]::before { content: "▾ "; }
+.case-field { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+.form .field-head label.link { position: relative; color: var(--primary); font-weight: normal; font-size: .85rem; cursor: pointer; }
+.case-field p { margin: 0 0 .3rem; }
+.case-field pre { margin: 0; max-height: 200px; overflow: auto; background: #f6f8fa; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+/* 特別ジャッジでは、サンプル以外の出力を使わない */
+#problem-form:has([name=judge_mode][value=special]:checked) .case-card:not(:has([name=make_sample]:checked)) [data-kind=output] { display: none; }
+#problem-form:has([name=judge_mode][value=special]:checked) .case-card:not(:has([name=make_sample]:checked)) .grid2 { grid-template-columns: 1fr; }
+#testcases .flash { margin: 0 0 .75rem; }
+#testcases .flash[hidden] { display: none; }
+#delete-all-cases { justify-content: flex-end; margin-bottom: .4rem; padding-right: 1rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+label:has(> .visually-hidden:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.form label.btn { display: inline-block; font-weight: normal; font-size: .85rem; position: relative; }
 .save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }
 .save-bar .btn:disabled { opacity: .6; cursor: progress; }
 #save-status { flex: 1; }

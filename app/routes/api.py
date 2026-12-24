@@ -16,7 +16,7 @@ from ..judge.checker import JudgeSpec
 from ..judge.codetest import run_tests, syntax_check
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
-from ..judge.worker import natural_key
+from ..judge.worker import case_args
 from ..models import Problem
 
 router = APIRouter(prefix="/api")
@@ -105,10 +105,9 @@ def api_code_test(body: CodeTestRequest, request: Request):
                 return _error("入力が大きすぎます。")
             cases = [("自由入力", stdin, None)]
         else:
-            samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
-            if not samples:
+            cases = case_args(c for c in problem.testcases if c.is_sample)
+            if not cases:
                 return _error("この問題にはサンプルが登録されていません。")
-            cases = [(c.name, c.input_data, c.output_data) for c in samples]
 
     with _state_lock:
         if key in _running_tests:

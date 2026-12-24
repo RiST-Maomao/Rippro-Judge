@@ -132,7 +132,7 @@ def test_special_judge_accepts_any_valid_answer():
     from app.judge.codetest import run_tests
 
     spec = JudgeSpec(SPECIAL, checker_source=SUM_CHECKER)
-    cases = [("1", b"10\n", b"5 5\n")]  # 想定解は 5 5 だが、和が 10 なら何でも正解
+    cases = [("1", b"10\n", b"")]  # 和が 10 なら何でも正解（出力は登録しなくてよい）
     one_nine = "#include <cstdio>\nint main(){ puts(\"1 9\"); }"
     assert run_with(one_nine, cases, spec).status == "AC"
     assert run_with("#include <cstdio>\nint main(){ puts(\"2 9\"); }", cases, spec).status == "WA"
@@ -143,13 +143,14 @@ def test_special_judge_accepts_any_valid_answer():
     assert broken.status == "IE" and "運営" in broken.compile_message
 
 
-# testlib を使わない判定プログラム。和が入力と同じなら正解で、負の数があると異常終了する
+# testlib を使わない判定プログラム。和が入力と同じなら正解で、負の数があるか、登録した出力が渡されると異常終了する
 PLAIN_CHECKER = r'''
 #include <fstream>
 #include <iostream>
 int main(int argc, char* argv[]) {
-    std::ifstream in(argv[1]), out(argv[2]);
+    std::ifstream in(argv[1]), out(argv[2]), answer(argv[3]);
     long long s, a, b;
+    if (!answer || answer >> s) return 4;
     in >> s;
     if (!(out >> a >> b)) return 2;
     if (a < 0) return 3;
@@ -238,7 +239,7 @@ def test_solution_check(db, monkeypatch):
 
     status, result = check(solution_source='#include <cstdio>\nint main(){ puts("30"); }')
     assert status == WA and result["failed"] == {
-        "name": "10", "number": 2, "input": "3 4\n", "output": "30\n", "expected": "7\n"}
+        "name": "10.txt", "number": 2, "input": "3 4\n", "output": "30\n", "expected": "7\n"}
     status, result = check(solution_source="int main( {")
     assert status == CE and "error" in result["message"] and "failed" not in result
     assert check(solution_language="cobol")[0] == IE
@@ -246,7 +247,23 @@ def test_solution_check(db, monkeypatch):
     status, result = check(solution_language="cpp", solution_source=AC_SRC, judge_mode="special", checker_source="int main( {")
     assert status == IE and "コンパイルに失敗" in result["message"]
     status, result = check(checker_source="int main(){ return 9; }")
-    assert status == IE and "ケース 2" in result["message"]
+    assert status == IE and "ケース 2.txt" in result["message"]
+
+    # 特別ジャッジでは、サンプルの出力例が正解になるかも確かめる。ほかのケースの出力は使わない
+    problem.testcases.append(Testcase(name="sample1", input_data=b"10\n", output_data=b"5 6\n", is_sample=True))
+    problem.testcases[0].output_data = b""
+    status, result = check(checker_source=PLAIN_CHECKER, solution_source='#include <cstdio>\nint main(){ int s; scanf("%d", &s); printf("0 %d", s); }')
+    assert (status, result["rejected_samples"]) == (WA, [["sample1.txt", "sum is 11"]]) and "failed" not in result
+    problem.testcases[-1].output_data = b"5 5\n"
+    status, result = check()
+    assert (status, result["total"], result["samples"], result["rejected_samples"]) == (AC, 3, 1, [])
+    status, result = check(solution_source='#include <cstdio>\nint main(){ puts("1 9"); }')  # 10 のときだけ正解
+    assert status == WA and result["failed"] == {
+        "name": "10.txt", "number": 2, "input": "3 4\n", "output": "1 9\n", "message": "sum is 10"}
+    problem.testcases[-1].output_data = b"-1 11\n"  # 判定プログラムが異常終了する
+    status, result = check()
+    assert status == IE and "サンプル sample1.txt を判定できませんでした" in result["message"]
+    check(judge_mode="exact")
 
     # チェック中に問題が変わったら（保存すると JUDGING ではなくなる）、その結果は使わない
     def save_while_judging(*args):

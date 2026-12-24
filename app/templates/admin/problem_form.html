@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import check_badge %}
+{% from "admin/_case.html" import sample_card, case_card %}
 {% block title %}{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}{% endblock %}
 {% block head %}{% include "_katex.html" %}{% endblock %}
 {% block flashes %}{% endblock %}{# メッセージは保存ボタンの上に出す #}
@@ -12,41 +13,17 @@
   "output_format": "答えを出力せよ。",
 } %}
 
-{# サンプル 1 件分の欄。key は登録済みならケースの id、新しいサンプルなら new<番号>。
-   textarea の開始タグの直後の改行は HTML で無視される（無いと、空行で始まる内容の 1 行目が消える） #}
-{% macro sample_card(key, case=none) %}
-{% set pin = sample_preview(case.input_data) if case else none %}
-{% set pout = sample_preview(case.output_data) if case else none %}
-<div class="sample-card">
-  <div class="card-head">
-    <h3>{{ case.name if case else "新しいサンプル" }}</h3>
-    <span class="row-actions">
-      {% if case %}
-      <label class="check"><input type="checkbox" name="unmake_sample" value="{{ case.id }}"> サンプルから外す</label>
-      <label class="check danger"><input type="checkbox" name="delete_case" value="{{ case.id }}"> 削除</label>
-      {% else %}
-      <button type="button" class="link danger small" data-cancel-sample>取り消し</button>
-      {% endif %}
-    </span>
-  </div>
-  {% if case and (pin.truncated or pout.truncated) %}
-  <p class="muted small">大きいサンプルのため、ここでは編集できません（入力 {{ pin.size }}・出力 {{ pout.size }}）。変更するときは、同じ名前のテストケースとしてアップロードし直してください。</p>
-  <div class="grid2">
-    <div><span class="field-label">入力（先頭）</span><pre>{{ pin.text }}</pre></div>
-    <div><span class="field-label">出力（先頭）</span><pre>{{ pout.text }}</pre></div>
-  </div>
-  {% else %}
-  <div class="grid2">
-    <label>入力<textarea name="sample-{{ key }}-input" rows="4" class="code" spellcheck="false">
-{{ case.input_data.decode("utf-8", "replace") if case }}</textarea></label>
-    <label>出力<textarea name="sample-{{ key }}-output" rows="4" class="code" spellcheck="false">
-{{ case.output_data.decode("utf-8", "replace") if case }}</textarea></label>
-  </div>
-  {% endif %}
-  <label>説明（任意）<textarea name="sample-{{ key }}-note" rows="2" class="code" spellcheck="false" data-markdown placeholder="例: $1+2=3$ なので $3$ を出力します。">
-{{ case.note if case }}</textarea></label>
-</div>
-{% endmacro %}
+{# 数式の部品: (入れる TeX, 説明, 仮の文字, 付ける相手)。▢ には、選択した文字か、選択した状態の仮の文字が入る（どちらも無ければカーソルを置く）。
+   「付ける相手」があるもの（添字と指数）は、数式の中ですぐ前にある文字に付け、無ければその文字も入れる #}
+{% set MATH_PARTS = [
+  ("\\leq ", "以下"), ("\\geq ", "以上"), ("\\neq ", "等しくない"), ("\\times ", "掛ける"),
+  ("_{▢}", "添字", "i", "A"), ("^{▢}", "指数（べき乗）", "n", "x"), ("\\sqrt{▢}", "ルート", "x"), ("\\frac{▢}{b}", "分数", "a"),
+  ("\\sum_{i=1}^{N} ▢", "総和"), ("\\prod_{i=1}^{N} ▢", "総乗"),
+  ("\\ldots ", "途中の省略"), ("\\infty ", "無限大"), ("\\pi ", "円周率"),
+  ("\\lfloor ▢ \\rfloor ", "切り捨て", "x"), ("\\lceil ▢ \\rceil ", "切り上げ", "x"),
+  ("\\bmod ", "割った余り"), ("\\oplus ", "排他的論理和（XOR）"), ("\\in ", "集合に含まれる"), ("\\binom{▢}{k}", "二項係数", "n"),
+  ("A_1, A_2, \\ldots, A_N", "数列"), ("1 \\leq ▢ \\leq 2 \\times 10^5", "制約の範囲", "N"),
+] %}
 
 {% block content %}
 <div class="page-nav">
@@ -81,7 +58,7 @@
   action="{{ '/admin/contests/%d/problems/new'|format(contest.id) if is_new else '/admin/problems/%d'|format(problem.id) }}"
   data-preview-url="/admin/preview{{ '' if is_new else '?problem_id=%d'|format(problem.id) }}"
   data-asset-base="/problems/{{ 'new' if is_new else problem.id }}/assets/"
-  {% if not is_new %}data-check-url="/admin/problems/{{ problem.id }}/check"{% endif %}
+  {% if not is_new %}data-check-url="/admin/problems/{{ problem.id }}/check" data-case-url="/admin/problems/{{ problem.id }}/testcases/"{% endif %}
   data-max-image-bytes="{{ max_image_bytes }}"
   {{ "data-new" if is_new }} {{ "data-send-all" if is_new or was_split }}>
   <section class="card" id="settings">
@@ -117,15 +94,14 @@ int main(int argc, char* argv[]) {
     long long s = inf.readLong();          // inf: 入力ファイル
     long long a = ouf.readLong();          // ouf: 提出者の出力
     long long b = ouf.readLong();
-    // ans: 想定解の出力（必要なら ans.readLong() などで読む）
     if (a + b != s) quitf(_wa, &quot;a + b = %lld, expected %lld&quot;, a + b, s);
     quitf(_ok, &quot;correct&quot;);
 }">
 {{ problem.checker_source }}</textarea>
         </label>
         <p class="muted small">
-          <code>checker 入力 提出者の出力 想定解の出力</code> の形で実行され、終了コード 0 なら AC、1 か 2 なら WA、それ以外は IE（内部エラー）です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
-          「想定解の出力」にはテストケースの出力ファイルが渡されます。答えが複数ある問題でも、想定解の出力ファイルには答えを 1 つ入れておいてください。
+          <code>checker 入力 提出者の出力 空のファイル</code> の形で実行され、終了コード 0 なら AC、1 か 2 なら WA、それ以外は IE（内部エラー）です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
+          テストケースに登録した出力は渡されません（testlib の <code>ans</code> は空です）。入力と提出者の出力だけで、正解かどうかを決めてください。
           保存すると、コンパイルできるかと、サンプルの出力が正解になるかを確認します。
         </p>
       </div>
@@ -138,6 +114,7 @@ int main(int argc, char* argv[]) {
     <p class="flash flash-info">以前の書き方の問題文を、見出しをもとに欄ごとに分けました。保存すると反映されます（保存するまで問題ページは変わりません）。</p>
     {% endif %}
     <div class="md-toolbar" role="toolbar" aria-label="入力補助">
+      <div>
       <button type="button" data-tool="bold" title="太字: **文字**"><strong>太字</strong></button>
       <button type="button" data-tool="code" title="文字列や変数名など: `文字`"><code>abc</code></button>
       <button type="button" data-tool="math" title="数式: $N$">$ 数式 $</button>
@@ -145,6 +122,14 @@ int main(int argc, char* argv[]) {
       <button type="button" data-tool="block" title="枠で囲む: ``` で挟む">枠</button>
       <button type="button" data-tool="details" title="クリックで開く説明: :::details タイトル">▸ 折りたたみ</button>
       <button type="button" data-tool="image" title="画像を選んで、カーソルの位置に入れる">画像</button>
+      </div>
+      <div class="math-parts">
+      {% for part in MATH_PARTS %}
+      {% set tex, title, body, base = part[0], part[1], part[2] or "", part[3] or "" %}
+      {% set example = base ~ tex.replace("▢", body)|trim %}
+      <button type="button" data-tex="{{ tex }}" data-body="{{ body }}" data-base="{{ base }}" title="{{ title }}: {{ example }}" aria-label="{{ title }}">${{ example }}$</button>
+      {% endfor %}
+      </div>
     </div>
     {% for key, title in STATEMENT_SECTIONS.items() %}
     <div class="field">
@@ -161,7 +146,7 @@ int main(int argc, char* argv[]) {
       <summary class="muted small">書き方</summary>
       <ul class="muted small">
         <li>「問題文」「制約」「入力」「出力」の見出しは自動で付きます。空の欄は表示されません。</li>
-        <li>数式は <code>$...$</code>（行内）と <code>$$...$$</code>（中央）。<code>```</code> で囲んだ枠の中でも使えます。</li>
+        <li>数式は <code>$...$</code>（行内）と <code>$$...$$</code>（中央）。<code>```</code> で囲んだ枠の中でも使えます。よく使うものは、上の数式のボタンでも入れられます。</li>
         <li>小見出しは <code>### 部分点</code>、箇条書きは <code>- 項目</code>、表は <code>| a | b |</code> のように書けます。</li>
         <li>画像の大きさは、プレビューの画像の右端をドラッグするか、<code>![説明](図1.png =400x)</code> の数字（幅、px）を書いて変えられます。</li>
         <li>折りたたみは、<code>:::details 部分列とは</code> の行と <code>:::</code> の行で説明を挟みます。</li>
@@ -195,7 +180,7 @@ int main(int argc, char* argv[]) {
 
   <section class="card" id="samples">
     <h2>サンプル</h2>
-    <p class="muted small">問題ページに「入力例 / 出力例」として表示され、ジャッジでも実行されます。入力の無い問題では、入力を空のままにしてください。</p>
+    <p class="muted small">問題ページに、テスト名の順に「入力例 1」「出力例 1」…と表示され、ジャッジでも実行されます。入力の無い問題では、入力を空のままにしてください。</p>
     <div id="sample-list">
       {% for c in samples %}{{ sample_card(c.id, c) }}{% endfor %}
     </div>
@@ -203,40 +188,33 @@ int main(int argc, char* argv[]) {
   </section>
 
   <section class="card" id="testcases">
-    <h2>テストケース{% if cases %}（{{ cases|length }} 件）{% endif %}</h2>
-    <label>ファイルを選択（複数可・zip 可）
-      <input type="file" name="testcases" multiple>
-    </label>
-    <p class="muted small">
-      <code>input1.txt</code> と <code>output1.txt</code> のように番号で対応付けます。
-      <code>xxx.in</code> / <code>xxx.out</code>、zip 内の <code>in/xxx.txt</code> / <code>out/xxx.txt</code> にも対応。
-      同じ名前のケースは上書きされます。名前に <code>sample</code> を含むケースは自動でサンプルになります。
-    </p>
+    <h2>テストケース</h2>
+    <p class="muted small">中身は参加者には見えません（テスト名は提出結果に出ます）。サンプルもジャッジで実行されるので、ここに同じものを入れる必要はありません。</p>
+    <p class="flash flash-info" data-mode="special">特別ジャッジでは出力ファイルは不要です（サンプルには必要です）。すでにある出力は、消えずに残りますが使用されません。</p>
     {% if cases %}
-    <table class="table case-table">
-      <thead><tr><th>ケース名</th><th class="num">入力</th><th class="num">出力</th><th>サンプル</th>
-        <th><label class="check"><input type="checkbox" data-check-all="delete_case"> 削除</label></th></tr></thead>
-      <tbody>
-      {% for c in cases %}
-        <tr>
-          <td><a href="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}">{{ c.name }}</a></td>
-          <td class="num">{{ c.input_size }} B</td>
-          <td class="num">{{ c.output_size }} B</td>
-          <td>{% if c.is_sample %}<span class="verdict v-ac">サンプル</span>
-            {% else %}<label class="check"><input type="checkbox" name="make_sample" value="{{ c.id }}"> サンプルにする</label>{% endif %}</td>
-          <td><label class="check danger"><input type="checkbox" name="delete_case" value="{{ c.id }}"> 削除</label></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+    <label class="check danger small" id="delete-all-cases"><input type="checkbox"> 登録済みの {{ cases|length }} 件をすべて削除</label>
     {% endif %}
+    <div id="case-list">
+      {% for c in cases %}{{ case_card(c.id, c) }}{% endfor %}
+    </div>
+    <div class="actions-left">
+      <button type="button" class="btn btn-ghost btn-small" id="add-case">＋ テストケースを追加</button>
+      <label class="btn btn-ghost btn-small">ファイルからまとめて追加<input type="file" id="case-files" class="visually-hidden" multiple></label>
+    </div>
+    <p class="muted small">
+      「まとめて追加」では、選んだファイル（複数可・zip 可）を名前で組にします。ファイルや <code>in</code>・<code>out</code> フォルダを、ここにドラッグしても追加できます。
+      組になるのは、<code>input1.txt</code> と <code>output1.txt</code>、<code>1.in</code> と <code>1.out</code>、<code>in/1.txt</code> と <code>out/1.txt</code> などです。
+      テスト名は、追加した後に直せます。同じテスト名があれば中身を差し替え、名前に <code>sample</code> を含むものはサンプルに入れます。
+    </p>
   </section>
 
   <section class="card" id="solution">
     <h2>模範解答</h2>
     <p class="muted small">
       「{{ save_label }}してACチェック」を押すと、このコードをサンプルとテストケースの全部で実行し、提出と同じように判定します。
-      全部正解すると「ACチェック済み」になり、ケース・制限・判定方法・模範解答のどれかを変えて保存すると外れます。参加者には見えません。
+      <span data-mode="special">サンプルの出力例が、判定プログラムで正解になるかも確かめます。</span>
+      全部正解すると「ACチェック済み」になり、ケース・制限・判定方法・模範解答のどれかを変えて保存すると外れます。
+      コンテストを公開するには、すべての問題を「ACチェック済み」にしてください。模範解答は、参加者には見えません。
     </p>
     <label>言語
       <select name="solution_language">
@@ -281,6 +259,7 @@ int main(int argc, char* argv[]) {
 </div>
 
 <template id="sample-template">{{ sample_card("new__N__") }}</template>
+<template id="case-template">{{ case_card("new__N__") }}</template>
 <template id="image-template">
   <figure class="asset">
     <img alt="">

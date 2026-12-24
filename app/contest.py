@@ -3,11 +3,11 @@ from __future__ import annotations
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .judge.worker import natural_key
-from .models import Contest, Problem, Team, TeamMember, Testcase, User
+from .models import AC, Contest, Problem, Team, TeamMember, Testcase, User
 from .timeutil import utcnow
 
 UNSET, BEFORE, RUNNING, ENDED = "unset", "before", "running", "ended"
@@ -61,6 +61,15 @@ def list_problems(db: Session, contest_id: int) -> list[Problem]:
     return list(db.scalars(
         select(Problem).where(Problem.contest_id == contest_id).order_by(Problem.label, Problem.id)
     ))
+
+
+def count_problems(db: Session) -> dict[int, tuple[int, int]]:
+    """コンテストごとの (問題数, そのうち AC チェック済みの数)。問題が無いコンテストは含まない。"""
+    rows = db.execute(
+        select(Problem.contest_id, func.count(), func.count().filter(Problem.solution_status == AC))
+        .group_by(Problem.contest_id)
+    )
+    return {contest_id: (total, checked) for contest_id, total, checked in rows}
 
 
 def list_samples(db: Session, problem_id: int, include: Collection[int] = ()) -> list[Testcase]:

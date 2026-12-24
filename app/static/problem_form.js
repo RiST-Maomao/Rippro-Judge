@@ -1,4 +1,4 @@
-// 問題の作成・編集画面: 表示の切り替え、プレビュー、本文の入力補助、画像とサンプルの追加、保存、AC チェック
+// 問題の作成・編集画面: 表示の切り替え、プレビュー、本文の入力補助、画像・サンプル・テストケースの追加、保存、AC チェック
 (function () {
   const form = document.getElementById("problem-form");
   if (!form) return;
@@ -8,6 +8,9 @@
   // ---------- 変更の検出 ----------
   const fields = () => [...form.elements].filter((el) => el.name && el.type !== "submit");
   const isChanged = (el) => {
+    // 新しいケースのテスト名は自動で付くので、テスト名のほかに何も書いていないサンプルは、まだ無いものとして扱う
+    const added = el.name.endsWith("-name") && el.closest("[data-new]");
+    if (added) return added.matches(".case-card") || [...added.querySelectorAll("textarea, [type=file]")].some(isChanged);
     if (el.type === "file") return el.files.length > 0;
     if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
     if (el.type === "select-one") return !el.selectedOptions[0].defaultSelected;
@@ -43,7 +46,12 @@
     previewRequest?.abort();
     previewRequest = new AbortController();
     const data = new FormData(form);
-    for (const name of ["images", "testcases", "checker_source", "solution_source"]) data.delete(name);
+    // 問題ページに出ないものは送らない（テストケースは、サンプルにするものだけを送る）
+    const madeSamples = new Set([...form.querySelectorAll("[name=make_sample]:checked")].map((el) => el.value));
+    for (const name of new Set(data.keys())) {
+      const [kind, id] = name.split("-");
+      if (["images", "checker_source", "solution_source"].includes(name) || (kind === "case" && !madeSamples.has(id))) data.delete(name);
+    }
     let html;
     try {
       const res = await fetch(form.dataset.previewUrl, { method: "POST", body: data, signal: previewRequest.signal });
@@ -80,11 +88,19 @@
     if (document.activeElement.matches("#problem-form textarea")) showInPreview(document.activeElement);
   }
 
+  // 問題ページに出るサンプルのカード（テスト名の順）
+  function shownSamples() {
+    const cards = form.querySelectorAll(".sample-card, .case-card:has([name=make_sample]:checked)");
+    return [...cards]
+      .filter((card) => !card.querySelector("[name=delete_case]:checked, [name=unmake_sample]:checked"))
+      .filter((card) => !("new" in card.dataset) || isChanged(nameOf(card)))
+      .sort((a, b) => compareNames(nameOf(a).value, nameOf(b).value));
+  }
+
   // 入力欄に対応するプレビューの項目
   function sectionOf(field) {
-    const card = field.closest(".sample-card");
-    const cards = [...form.querySelectorAll(".sample-card:not(:has([name=delete_case]:checked, [name=unmake_sample]:checked))")];
-    const section = card ? `sample-${cards.indexOf(card) + 1}` : field.dataset.section;
+    const card = field.closest(".sample-card, .case-card");
+    const section = card ? `sample-${shownSamples().indexOf(card) + 1}` : field.dataset.section;
     return section && preview.querySelector(`[data-section="${section}"]`);
   }
 
@@ -239,6 +255,27 @@
   form.querySelectorAll("[data-tool]").forEach((button) => button.addEventListener("click", () => {
     TOOLS[button.dataset.tool](target.value.slice(target.selectionStart, target.selectionEnd));
   }));
+
+  // カーソルのすぐ前の文字に、添字（_）や指数（^）を付けられるか（同じものが 2 つ付くと、数式のエラーになる）
+  function canAttach(before, script) {
+    const scripts = before.match(/(?:[_^](?:\{[^{}]*\}|\w))*$/)[0];
+    return /[\w)}\]|]$/.test(before) && !scripts.includes(script);
+  }
+
+  // 数式の部品を入れる。カーソルが数式の中に無ければ $ で囲む（続けて押せるように、カーソルは $ の内側に置く）
+  function insertMath({ tex, body, base }) {
+    const before = target.value.slice(0, target.selectionStart);
+    const selected = target.value.slice(target.selectionStart, target.selectionEnd);
+    const inMath = /\$\$[^$]*$|\$[^$\n]*$/.test(before.replace(/\$\$[^$]*\$\$|\$[^$\n]+\$/g, "")); // 閉じていない $ がある
+    let [left, right = ""] = tex.split("▢");
+    const attached = base && inMath && !selected && canAttach(before, tex[0]);
+    if (base) left = (attached ? "" : selected || base) + left; // 添字と指数
+    else if (tex.includes("▢")) body = selected || body;
+    else if (selected) left = `${selected} ${left}`; // ≤ などの記号は、選択した文字の後ろに入れる
+    if (inMath && !attached && /[^\s$({]$/.test(before)) left = " " + left;
+    surround(inMath ? left : "$" + left, body, inMath ? right : right + "$");
+  }
+  form.querySelectorAll("[data-tex]").forEach((button) => button.addEventListener("click", () => insertMath(button.dataset)));
   form.querySelectorAll("[data-use-example]").forEach((button) => button.addEventListener("click", () => {
     const el = document.getElementById(button.dataset.useExample);
     insertText(el, el.placeholder);
@@ -324,47 +361,287 @@
     addImages(files, { insert: true, keepBoth: true });
   });
 
-  // 画像は画面のどこに落としても追加する（ファイル選択欄に落としたものはブラウザに任せる）
+  // 落としたファイルは、入力・出力の欄の上ならその中身に、サンプルやテストケースの節ならまとめて追加し、
+  // それ以外では画像にする（ファイル選択欄に落としたものはブラウザに任せる）
   const isFileDrop = (e) => e.dataTransfer.types.includes("Files") && !e.target.matches?.("input[type=file]");
   form.addEventListener("dragover", (e) => { if (isFileDrop(e)) e.preventDefault(); });
-  form.addEventListener("drop", (e) => {
+  form.addEventListener("drop", async (e) => {
     if (!isFileDrop(e)) return;
     e.preventDefault();
-    const onText = Boolean(e.target.matches?.("[data-markdown]"));
-    if (onText) target = e.target;
-    addImages([...e.dataTransfer.files], { insert: onText });
+    const files = [...e.dataTransfer.files];
+    const el = e.target.closest ? e.target : e.target.parentElement; // Firefox では文字そのものになることがある
+    const onText = el.matches("[data-markdown]");
+    const field = el.closest(".case-field");
+    if (field && files.length === 1) {
+      setFile(field, files[0]);
+      onEdit(0);
+    } else if (!onText && el.closest("#samples, #testcases")) {
+      const entries = [...e.dataTransfer.items].map((item) => item.webkitGetAsEntry()).filter(Boolean);
+      const dropped = entries.length ? await readEntries(entries) : files.map((file) => [file.name, file]);
+      addCaseFiles(dropped, Boolean(el.closest("#samples")));
+    } else {
+      if (onText) target = el;
+      addImages(files, { insert: onText });
+    }
   });
 
-  // ---------- サンプル・テストケース ----------
-  const sampleList = document.getElementById("sample-list");
-  const sampleTemplate = document.getElementById("sample-template");
-  let sampleCount = 0;
+  // ---------- サンプル・テストケース（どちらも 1 件が 1 枚のカード） ----------
+  const caseLists = {
+    sample: { list: document.getElementById("sample-list"), template: document.getElementById("sample-template") },
+    case: { list: document.getElementById("case-list"), template: document.getElementById("case-template") },
+  };
+  const nameOf = (card) => card.querySelector("[name$='-name']");
+  const allCards = () => [...form.querySelectorAll(".sample-card, .case-card")];
+  let newCards = 0;
 
-  function addSample() {
-    sampleCount += 1;
-    sampleList.insertAdjacentHTML("beforeend", sampleTemplate.innerHTML.replaceAll("__N__", sampleCount));
-    return sampleList.lastElementChild;
+  // サーバーの natural_key と同じ順（数字は数として比べる）
+  function compareNames(a, b) {
+    const [x, y] = [a, b].map((name) => name.split(/(\d+)/).map((part, i) => (i % 2 ? Number(part) : part)));
+    const i = x.findIndex((part, n) => part !== y[n]);
+    return i < 0 ? x.length - y.length : y[i] === undefined || x[i] > y[i] ? 1 : -1;
   }
-  if (!sampleList.childElementCount) addSample();
-  document.getElementById("add-sample").addEventListener("click", () => addSample().querySelector("textarea").focus());
+
+  // 次に付けるテスト名。サンプルは sample1 から、テストケースは handmade_0 から
+  function nextName(kind) {
+    const [prefix, first] = kind === "sample" ? ["sample", 1] : ["handmade_", 0];
+    const numbers = allCards().map((card) => nameOf(card).value)
+      .filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)))
+      .map((name) => Number(name.slice(prefix.length)) + 1);
+    return prefix + Math.max(first, ...numbers);
+  }
+
+  function addCard(kind, name = nextName(kind)) {
+    const { list, template } = caseLists[kind];
+    newCards += 1;
+    list.insertAdjacentHTML("beforeend", template.innerHTML.replaceAll("__N__", newCards));
+    const card = list.lastElementChild;
+    nameOf(card).value = name;
+    describeCard(card);
+    return card;
+  }
+
+  const formatSize = (n) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+
+  // 今の入力・出力の大きさ（何も無ければ 0）
+  function contentSize(card, kind) {
+    const field = card.querySelector(`[data-kind=${kind}]`);
+    const file = field?.querySelector("[type=file]").files[0];
+    const text = field?.querySelector("textarea");
+    return file ? file.size || 1 : text ? new Blob([text.value]).size : Number(card.dataset[`${kind}Size`] ?? 0);
+  }
+
+  const isSpecial = () => form.elements["judge_mode"].value === "special";
+  const willBeSample = (card) => Boolean(card.querySelector("[name=make_sample]:checked"));
+
+  // テストケースのカードに、入力と出力の大きさを出す（閉じたままでも、出力の入れ忘れに気付けるように）
+  function describeCard(card) {
+    const button = card.querySelector("[data-toggle-case]");
+    if (!button) return;
+    const [input, output] = ["input", "output"].map((kind) => contentSize(card, kind));
+    const unused = isSpecial() && !willBeSample(card);
+    button.textContent = `入力 ${input ? formatSize(input) : "なし"}`
+      + (output ? `・出力 ${formatSize(output)}${unused ? "（使用しません）" : ""}` : unused ? "" : "・出力 なし");
+    button.classList.toggle("danger", !output && !unused);
+  }
+
+  // 登録済みのテストケースの中身は大きいことがあるので、使うときに読み込む。読み込めたら true
+  async function loadCard(card) {
+    const body = card.querySelector(".case-body");
+    if (!body || body.childElementCount) return true; // サンプルと新しいケースには、最初から欄がある
+    card.loading ??= (async () => {
+      const res = await fetch(form.dataset.caseUrl + card.dataset.case).catch(() => null);
+      card.loading = null;
+      if (res?.ok && !res.redirected) body.innerHTML = await res.text();
+      else showMessages([["error", `${nameOf(card).value}.txt を読み込めませんでした。`]]);
+    })();
+    await card.loading;
+    return body.childElementCount > 0;
+  }
+
+  async function openCard(card, open = true) {
+    if (open && !await loadCard(card)) return;
+    card.querySelector(".case-body").hidden = !open;
+    card.querySelector("[data-toggle-case]").setAttribute("aria-expanded", open);
+  }
+
+  // 入力・出力の欄に、選んだファイルを表示する（選んでいなければ、書く欄に戻す）
+  async function showFile(field) {
+    const file = field.querySelector("[type=file]").files[0];
+    const box = field.querySelector(".case-file");
+    const text = field.querySelector("textarea");
+    field.querySelector(".case-content").hidden = Boolean(file);
+    box.hidden = !file;
+    if (text) text.disabled = Boolean(file); // ファイルと両方は送らない
+    if (!file) return;
+    box.querySelector("code").textContent = file.name;
+    box.querySelector(".muted").textContent = `（${formatSize(file.size)}）`;
+    const head = await file.slice(0, 1000).text();
+    box.querySelector("pre").textContent = file.size > 1000 ? head + "\n…" : head;
+  }
+
+  function setFile(field, file) {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    field.querySelector("[type=file]").files = transfer.files;
+    showFile(field);
+    describeCard(field.closest(".sample-card, .case-card"));
+  }
+
+  if (!caseLists.sample.list.childElementCount) addCard("sample");
+  document.getElementById("add-sample").addEventListener("click", () => addCard("sample").querySelector("textarea").focus());
+  document.getElementById("add-case").addEventListener("click", async () => {
+    const card = addCard("case");
+    await openCard(card);
+    card.querySelector("textarea").focus();
+    onEdit();
+  });
 
   form.addEventListener("click", (e) => {
     const figure = e.target.closest("[data-image]");
+    const card = e.target.closest(".sample-card, .case-card");
     if (e.target.matches("[data-insert-image]")) insertImage(figure);
     if (e.target.matches("[data-cancel-image]")) { cancelImage(figure.dataset.image); syncImageInput(); }
-    if (e.target.matches("[data-cancel-sample]")) { e.target.closest(".sample-card").remove(); onEdit(0); }
+    if (e.target.matches("[data-cancel-case]")) { card.remove(); onEdit(0); }
+    if (e.target.matches("[data-toggle-case]")) openCard(card, e.target.getAttribute("aria-expanded") !== "true");
+    if (e.target.matches("[data-cancel-file]")) {
+      const field = e.target.closest(".case-field");
+      field.querySelector("[type=file]").value = "";
+      showFile(field);
+      describeCard(card);
+      onEdit(0);
+    }
   });
 
   form.addEventListener("change", (e) => {
     const el = e.target;
-    if (el.dataset.checkAll) {
-      form.querySelectorAll(`[name="${el.dataset.checkAll}"]`).forEach((box) => { box.checked = el.checked; });
-    } else if (el.name === "delete_case") { // サンプルの「削除」はテストケースの表にもあるので揃える
-      form.querySelectorAll(`[name=delete_case][value="${el.value}"]`).forEach((box) => { box.checked = el.checked; });
+    if (el.closest("#delete-all-cases")) {
+      caseLists.case.list.querySelectorAll("[name=delete_case]").forEach((box) => { box.checked = el.checked; });
     }
+    if (el.type === "file" && el.closest(".case-field")) showFile(el.closest(".case-field"));
+    if (el.name === "judge_mode") allCards().forEach(describeCard);
+    else if (el.closest(".case-card")) describeCard(el.closest(".case-card"));
     onEdit(0);
   });
-  form.addEventListener("input", () => onEdit());
+  form.addEventListener("input", (e) => {
+    if (e.target.matches(".case-card textarea")) describeCard(e.target.closest(".case-card"));
+    onEdit();
+  });
+  allCards().forEach(describeCard);
+
+  // ---------- テストケースをファイルからまとめて追加 ----------
+  // ファイルの名前から [input か output, テスト名] を決める。どちらか分からなければ unknown
+  function classify(path) {
+    const [base, folder = ""] = path.split(/[\\/]/).reverse();
+    const stem = base.replace(/(.)\.[^.]*$/, "$1");
+    const kinds = { in: "input", out: "output", ans: "output" };
+    let m = base.match(/^(in|out)put[_-]?(.+)\.txt$/i); // input1.txt
+    if (m) return [kinds[m[1].toLowerCase()], m[2]];
+    m = base.match(/\.(in|out|ans)$/i); // 1.in
+    if (m) return [kinds[m[1].toLowerCase()], stem];
+    m = folder.match(/^(in|out)(puts?)?$/i); // in/1.txt
+    return [m ? kinds[m[1].toLowerCase()] : "unknown", stem];
+  }
+
+  // 落としたファイルとフォルダの中身を [パス, ファイル] の配列にする
+  async function readEntries(entries) {
+    const files = await Promise.all(entries.map(async (entry) => {
+      if (entry.isFile) return [[entry.fullPath, await new Promise((resolve, reject) => entry.file(resolve, reject))]];
+      const reader = entry.createReader();
+      const children = [];
+      for (let batch; batch?.length !== 0; children.push(...batch)) { // 一度に全部は返ってこないことがある
+        batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      }
+      return readEntries(children);
+    }));
+    return files.flat();
+  }
+
+  function decodePath(bytes) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch { // 日本語の Windows で作った zip
+      return new TextDecoder("shift_jis").decode(bytes);
+    }
+  }
+
+  // zip の中のファイルを [パス, ファイル] の配列にする
+  async function unzip(zip) {
+    const bytes = new Uint8Array(await zip.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const u16 = (at) => view.getUint16(at, true);
+    const u32 = (at) => view.getUint32(at, true);
+    let end = bytes.length - 22; // 末尾にある目次の情報（後ろにコメントが付くことがある）
+    while (end >= 0 && u32(end) !== 0x06054b50) end -= 1;
+    if (end < 0) throw new Error("zip として読めません");
+    const files = [];
+    for (let at = u32(end + 16), rest = u16(end + 10); rest > 0; rest -= 1) {
+      const [flags, method, size, nameSize, start] = [u16(at + 8), u16(at + 10), u32(at + 20), u16(at + 28), u32(at + 42)];
+      const path = decodePath(bytes.subarray(at + 46, at + 46 + nameSize));
+      at += 46 + nameSize + u16(at + 30) + u16(at + 32);
+      if (path.endsWith("/")) continue;
+      if (flags & 1 || (method !== 0 && method !== 8)) throw new Error("暗号化や特殊な圧縮がされています");
+      const dataStart = start + 30 + u16(start + 26) + u16(start + 28);
+      let data = new Blob([bytes.subarray(dataStart, dataStart + size)]);
+      if (method === 8) data = await new Response(data.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob();
+      files.push([path, new File([data], path)]);
+    }
+    return files;
+  }
+
+  // files は [パス, ファイル] の配列
+  async function addCaseFiles(files, asSamples = false) {
+    const messages = [];
+    const cases = new Map(); // テスト名 → { input, output, unknown }
+    for (const [filePath, file] of files) {
+      let entries = [[filePath, file]];
+      if (/\.zip$/i.test(file.name)) {
+        try {
+          entries = await unzip(file);
+        } catch (e) {
+          messages.push(["error", `${file.name}: 読み込めませんでした（${e.message}）。`]);
+          continue;
+        }
+      }
+      for (const [path, entry] of entries) {
+        if (/(^|[\\/])(\.|__MACOSX[\\/])/.test(path)) continue; // .DS_Store など
+        const [kind, name] = classify(path);
+        cases.set(name, { ...cases.get(name), [kind]: entry });
+      }
+    }
+
+    // 削除するケースと同じ名前なら、差し替えではなく新しいケースにする（差し替えると一緒に消えてしまう）
+    const kept = allCards().filter((card) => !card.querySelector("[name=delete_case]:checked"));
+    const cards = new Map(kept.map((card) => [nameOf(card).value, card]));
+    const loaded = await Promise.all([...cases.keys()].map((name) => !cards.has(name) || loadCard(cards.get(name))));
+    if (loaded.includes(false)) return; // 理由は loadCard が表示した
+    const count = { added: 0, replaced: 0, input: 0, output: 0 };
+    for (const name of [...cases.keys()].sort(compareNames)) {
+      const card = cards.get(name) ?? addCard(asSamples || /sample/i.test(name) ? "sample" : "case", name);
+      const { unknown, ...contents } = cases.get(name);
+      if (unknown) { // 入力だけがあるケースなら出力とみなす（in フォルダの中身、out フォルダの中身、と順に選べるように）
+        const kind = !isSpecial() && contentSize(card, "input") && !contentSize(card, "output") ? "output" : "input";
+        contents[kind] ??= unknown;
+        count[kind] += 1;
+      }
+      count[cards.has(name) ? "replaced" : "added"] += 1;
+      for (const [kind, file] of Object.entries(contents)) setFile(card.querySelector(`[data-kind=${kind}]`), file);
+    }
+    if (cases.size) {
+      messages.push(["info", [
+        `ファイルを読み込みました（新しいケース ${count.added} 件、すでにあるケース ${count.replaced} 件）。まだ保存していません。`,
+        count.input && `名前から入力か出力か分からない ${count.input} 件は、入力にしました。`,
+        count.output && `名前から入力か出力か分からない ${count.output} 件は、入力だけがあったケースの出力にしました。`,
+      ].filter(Boolean).join("\n")]);
+    }
+    onEdit(0);
+    showMessages(messages);
+  }
+
+  const caseFiles = document.getElementById("case-files");
+  caseFiles.addEventListener("change", () => {
+    addCaseFiles([...caseFiles.files].map((file) => [file.name, file]));
+    caseFiles.value = ""; // 同じファイルをもう一度選べるように
+  });
 
   // 選んだ判定方法の設定欄だけを表示する
   function updateJudgeMode() {
@@ -401,11 +678,22 @@
 
   // 編集では変更した欄だけを送る（その間に他の人が直した欄を、古い内容で上書きしないように）
   function changedData() {
-    const skipped = sendAll ? [] : fields().filter((el) => !isChanged(el));
+    const skipped = fields().filter((el) => !el.disabled && !isChanged(el) && (!sendAll || el.type === "file"));
     skipped.forEach((el) => { el.disabled = true; });
     const data = new FormData(form);
     skipped.forEach((el) => { el.disabled = false; });
     return data;
+  }
+
+  // 特別ジャッジで使わない出力があるテストケースの数。保存のたびに確認しなくて済むように、
+  // 特別ジャッジに変えたときは全部、それ以外では出力を変えたものだけを数える
+  function unusedOutputs() {
+    if (!isSpecial()) return 0;
+    const switched = !form.querySelector("[name=judge_mode][value=special]").defaultChecked;
+    return [...caseLists.case.list.children].filter((card) => (
+      !willBeSample(card) && !card.querySelector("[name=delete_case]:checked") && contentSize(card, "output")
+      && (switched || [...card.querySelectorAll("[data-kind=output] [name]")].some(isChanged))
+    )).length;
   }
 
   async function save(check) {
@@ -423,15 +711,17 @@
     if (saving) return;
     const check = e.submitter?.name === "check";
     if (!sendAll && !check && !hasChanges()) { showMessages([["info", "変更はありません。"]]); return; }
-    const cases = new Set([...form.querySelectorAll("[name=delete_case]:checked")].map((el) => el.value)).size;
+    const cases = form.querySelectorAll("[name=delete_case]:checked").length;
     const images = form.querySelectorAll("[name=delete_image]:checked").length;
     const deleting = [cases && `テストケース ${cases} 件`, images && `画像 ${images} 件`].filter(Boolean).join("と");
     if (deleting && !confirm(`${deleting}を削除して保存します。よろしいですか？`)) return;
+    const unused = unusedOutputs();
+    if (unused && !confirm(`テストケース ${unused} 件に出力ファイルがありますが、特別ジャッジでは使用されません（消えずに残ります）。このまま保存してよいですか？`)) return;
 
     saving = true;
     submitButtons.forEach((button) => { button.disabled = true; });
     showMessages([]);
-    statusEl.textContent = form.elements["judge_mode"].value === "special" ? "保存中…（判定プログラムの確認に少し時間がかかります）" : "保存中…";
+    statusEl.textContent = isSpecial() && !check ? "保存中…（判定プログラムの確認に少し時間がかかります）" : "保存中…";
     try {
       const result = await save(check);
       sessionStorage.setItem(SAVED_KEY, JSON.stringify({ messages: result.messages, scroll: isNew ? 0 : scrollY }));

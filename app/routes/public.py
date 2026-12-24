@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 from .. import config
 from ..auth import current_user, is_admin
 from ..contest import (
-    can_see_contest, can_submit, can_view_problems, group_contests, list_contests, list_problems, list_samples,
-    team_of,
+    can_see_contest, can_submit, can_view_problems, count_problems, group_contests, list_contests, list_problems,
+    list_samples, team_of,
 )
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
@@ -29,8 +29,11 @@ router = APIRouter()
 
 @router.api_route("/", methods=["GET", "HEAD"])
 def home(request: Request, db: Session = Depends(get_db)):
-    contests = list_contests(db, is_admin(request))
-    return render(request, db, "contests.html", groups=group_contests(contests))
+    admin = is_admin(request)
+    return render(
+        request, db, "contests.html", groups=group_contests(list_contests(db, admin)),
+        problem_counts=count_problems(db) if admin else {},
+    )
 
 
 def get_visible_contest(db: Session, request: Request, contest_id: int) -> Contest:

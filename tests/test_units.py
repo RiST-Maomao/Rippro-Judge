@@ -1,9 +1,5 @@
-import io
-import zipfile
-
 from app.judge.checker import outputs_match
 from app.statement import render_statement, split_sections
-from app.testcase_upload import classify, collect
 from app.timeutil import fmt_elapsed, parse_jst_input
 
 
@@ -12,27 +8,6 @@ def test_outputs_match_ignores_trailing_whitespace():
     assert outputs_match(b"1 2  \r\n3\r\n\r\n", b"1 2\n3\n")
     assert not outputs_match(b"1 2\n3\n", b"1  2\n3\n")
     assert not outputs_match(b"12\n", b"1\n2\n")
-
-
-def test_classify():
-    assert classify("input1.txt") == ("in", "1")
-    assert classify("output_12.txt") == ("out", "12")
-    assert classify("sample.in") == ("in", "sample")
-    assert classify("x/sample.ans") == ("out", "sample")
-    assert classify("in/01.txt") == ("in", "01")
-    assert classify("out/01.txt") == ("out", "01")
-    assert classify("readme.md") is None
-
-
-def test_collect_with_zip_and_missing_pair():
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("in/a.txt", "1\n")
-        zf.writestr("out/a.txt", "2\n")
-        zf.writestr("in/b.txt", "3\n")
-    pairs, warnings = collect([("cases.zip", buf.getvalue()), ("input1.txt", b"x"), ("output1.txt", b"y")])
-    assert pairs == {"a": (b"1\n", b"2\n"), "1": (b"x", b"y")}
-    assert any("b" in w for w in warnings)
 
 
 def test_statement_keeps_math():

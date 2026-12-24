@@ -1,0 +1,76 @@
+{# サンプルとテストケースの 1 件分のカード。key は、登録済みならケースの id、まだ保存していなければ new<番号>。
+   登録済みのテストケースは大きいことがあるので、入力と出力の欄（case_fields）は、開いたときに読み込む。
+   textarea と pre の開始タグの直後の改行は HTML で無視される（無いと、空行で始まる内容の 1 行目が消える） #}
+
+{# 入力か出力の欄。書く代わりにファイルを選べる（選んだファイルは、problem_form.js が .case-file に表示する） #}
+{% macro case_field(name, title, data) %}
+{% set text = data|editable_text %}
+<div class="case-field" data-kind="{{ name.rsplit('-', 1)[1] }}">
+  <div class="field-head">
+    <span class="field-label">{{ title }}</span>
+    <label class="link small">ファイルを選ぶ<input type="file" name="{{ name }}" class="visually-hidden" aria-label="{{ title }}のファイルを選ぶ"></label>
+  </div>
+  <div class="case-content">
+    {% if text is not none %}
+    <textarea name="{{ name }}" rows="4" class="code" spellcheck="false" aria-label="{{ title }}">
+{{ text }}</textarea>
+    {% else %}
+    {% set preview = sample_preview(data) %}
+    <p class="muted small">ここでは編集できないため、先頭だけ表示しています（{{ preview.size }}）。変えるときはファイルを選んでください。</p>
+    <pre>
+{{ preview.text }}</pre>
+    {% endif %}
+  </div>
+  <div class="case-file" hidden>
+    <p class="small"><code></code> <span class="muted"></span> <button type="button" class="link danger" data-cancel-file>取り消し</button></p>
+    <pre></pre>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro case_fields(prefix, key, case=none) %}
+<div class="grid2">
+  {{ case_field("%s-%s-input"|format(prefix, key), "入力", case.input_data if case else "".encode()) }}
+  {{ case_field("%s-%s-output"|format(prefix, key), "出力", case.output_data if case else "".encode()) }}
+</div>
+{% endmacro %}
+
+{% macro case_name(prefix, key, case) %}
+<label class="case-name"><input name="{{ prefix }}-{{ key }}-name" value="{{ case.name if case }}" maxlength="100" required spellcheck="false" aria-label="テスト名">.txt</label>
+{% endmacro %}
+
+{# move と label は、サンプルとそれ以外を切り替えるチェックボックスの名前と文言 #}
+{% macro case_actions(case, move, label) %}
+<span class="row-actions">
+  {% if case %}
+  <label class="check"><input type="checkbox" name="{{ move }}" value="{{ case.id }}"> {{ label }}</label>
+  <label class="check danger"><input type="checkbox" name="delete_case" value="{{ case.id }}"> 削除</label>
+  {% else %}
+  <button type="button" class="link danger small" data-cancel-case>取り消し</button>
+  {% endif %}
+</span>
+{% endmacro %}
+
+{% macro sample_card(key, case=none) %}
+<div class="sample-card" {{ "data-new" if not case }}>
+  <div class="case-head">
+    {{ case_name("sample", key, case) }}
+    {{ case_actions(case, "unmake_sample", "サンプルから外す") }}
+  </div>
+  {{ case_fields("sample", key, case) }}
+  <label>説明（任意）<textarea name="sample-{{ key }}-note" rows="2" class="code" spellcheck="false" data-markdown placeholder="例: $1+2=3$ なので $3$ を出力します。">
+{{ case.note if case }}</textarea></label>
+</div>
+{% endmacro %}
+
+{# case は edit_problem_form で選んだ列だけを持つ（id, name, input_size, output_size） #}
+{% macro case_card(key, case=none) %}
+<div class="case-card" {% if case %}data-case="{{ case.id }}" data-input-size="{{ case.input_size }}" data-output-size="{{ case.output_size }}"{% else %}data-new{% endif %}>
+  <div class="case-head">
+    {{ case_name("case", key, case) }}
+    <button type="button" class="link small" data-toggle-case aria-expanded="false"></button>
+    {{ case_actions(case, "make_sample", "サンプルにする") }}
+  </div>
+  <div class="case-body" hidden>{% if not case %}{{ case_fields("case", key) }}{% endif %}</div>
+</div>
+{% endmacro %}

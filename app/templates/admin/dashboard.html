@@ -18,12 +18,15 @@
     <label>開始時刻（JST）<input type="datetime-local" name="start_at" value="{{ contest.start_at|input_dt }}"></label>
     <label>終了時刻（JST・空欄なら終了なし）<input type="datetime-local" name="end_at" value="{{ contest.end_at|input_dt }}"></label>
     <label>ペナルティ（誤答 1 回あたりの分数）<input type="number" name="penalty_minutes" value="{{ contest.penalty_minutes }}" min="0" max="1000" required></label>
-    <label class="check"><input type="checkbox" name="visible" {{ 'checked' if contest.visible }}> 参加者に公開する（コンテスト一覧に表示）</label>
+    <label class="check"><input type="checkbox" name="visible" {{ 'checked' if contest.visible }} {{ 'disabled' if publish_blocker and not contest.visible }}> 参加者に公開する（コンテスト一覧に表示）</label>
     <label class="check"><input type="checkbox" name="registration_open" {{ 'checked' if contest.registration_open }}> チームの作成・参加を受け付ける</label>
+    {% if publish_blocker %}
+    <p class="flash flash-warn span2">{{ "公開中ですが、" if contest.visible else "まだ公開できません。" }}{{ publish_blocker }}</p>
+    {% endif %}
     <div class="span2"><button class="btn" type="submit">保存</button>
       <span class="muted">現在: {{ PHASE_LABELS[phase] }}</span></div>
   </form>
-  <p class="muted small">開始前は参加者に問題が公開されません。非公開のコンテストは参加者には見えません。管理者は開始前や非公開でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
+  <p class="muted small">公開できるのは、すべての問題がACチェック済みのときだけです。開始前は参加者に問題が公開されません。非公開のコンテストは参加者には見えません。管理者は開始前や非公開でも問題の閲覧・提出（動作確認）ができ、開始前の提出は順位表に反映されません。</p>
 </section>
 
 <section class="card">
@@ -32,6 +35,7 @@
     <a class="btn btn-small" href="/admin/contests/{{ contest.id }}/problems/new">問題を追加</a>
   </div>
   {% if problems %}
+  <div class="scroll-x">
   <table class="table">
     <thead><tr><th></th><th>問題名</th><th class="num">点数</th><th class="num">TL</th><th class="num">テストケース</th><th>ACチェック</th><th></th></tr></thead>
     <tbody>
@@ -42,12 +46,13 @@
         <td class="num">{{ p.points }}</td>
         <td class="num">{{ p.time_limit_ms }} ms</td>
         <td class="num">{% set n = case_counts.get(p.id, 0) %}{% if n %}{{ n }}{% else %}<span class="danger">0（未登録）</span>{% endif %}</td>
-        <td>{{ check_badge(p) }}</td>
+        <td><a class="plain" href="/admin/problems/{{ p.id }}#solution" title="模範解答とACチェックの結果を見る">{{ check_badge(p) }}</a></td>
         <td><a href="/admin/problems/{{ p.id }}">編集・テストケース</a></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  </div>
   {% else %}
   <p class="muted">問題がまだありません。</p>
   {% endif %}

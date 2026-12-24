@@ -17,7 +17,7 @@ from sqlalchemy import select, update
 from ..db import SessionLocal
 from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Problem, Submission, SubmissionResult
 from ..timeutil import utcnow
-from .checker import CheckerError, Judge, JudgeSpec
+from .checker import SPECIAL, CheckerError, Judge, JudgeSpec, rejected_samples
 from .codetest import display_text
 from .languages import LANGUAGES, Language
 from .sandbox import Workspace, compile_in, execute
@@ -28,8 +28,14 @@ log = logging.getLogger("judge")
 CHECKER_FAILURE_MESSAGE = "判定プログラムでエラーが発生しました。運営に連絡してください。"
 
 
-def natural_key(name: str):
-    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name)]
+def natural_key(name: str) -> list[str | int]:
+    """並べ替えに使う。数字は数として比べる（2 の次に 10 が来る）。"""
+    return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"([0-9]+)", name))]
+
+
+def case_args(cases) -> list[tuple[str, bytes, bytes]]:
+    """Testcase を、実行する順に並べた (テスト名, 入力, 出力) にする。"""
+    return [(c.file_name, c.input_data, c.output_data) for c in sorted(cases, key=lambda c: natural_key(c.name))]
 
 
 @dataclass
@@ -49,7 +55,9 @@ class JudgeOutcome:
     cases: list[CaseResult] = field(default_factory=list)
     # 作問者にだけ見せる情報
     output: bytes = b""  # AC 以外になったケースの出力
+    checker_message: str = ""  # そのケースでの、判定プログラムのメッセージ
     checker_error: str = ""  # 判定プログラムの不具合の詳細
+    rejected_samples: list[tuple[str, str]] = field(default_factory=list)  # 出力例が不正解になったサンプル
 
 
 def judge_source(
@@ -82,9 +90,11 @@ def judge_source(
         outcome = JudgeOutcome(status=AC, compile_message=message, time_ms=0, memory_kb=0)
         for name, input_data, expected in testcases:
             res = execute(ws, lang, input_data, time_limit_ms, memory_limit_mb)
+            reason = ""
             if res.status == "OK":
                 try:
-                    status = AC if judge.accepts(ws, input_data, res.output, expected) else WA
+                    ok, reason = judge.accepts(ws, input_data, res.output, expected)
+                    status = AC if ok else WA
                 except CheckerError as e:
                     log.exception("checker failed on case %s", name)
                     return JudgeOutcome(
@@ -97,27 +107,28 @@ def judge_source(
             outcome.memory_kb = max(outcome.memory_kb or 0, res.memory_kb)
             if status != AC:
                 outcome.status = status
-                outcome.output = res.output
+                outcome.output, outcome.checker_message = res.output, reason
                 break
         return outcome
 
 
 def _judge_args(problem: Problem) -> tuple[int, int, list[tuple[str, bytes, bytes]], JudgeSpec]:
     """judge_source に渡す、問題ごとの引数（制限・ケース・判定方法）。"""
-    cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
-    return (
-        problem.time_limit_ms, problem.memory_limit_mb,
-        [(c.name, c.input_data, c.output_data) for c in cases], JudgeSpec.of(problem),
-    )
+    return problem.time_limit_ms, problem.memory_limit_mb, case_args(problem.testcases), JudgeSpec.of(problem)
 
 
-def _judge(language: str, source: str, args: tuple) -> JudgeOutcome:
+def _judge(language: str, source: str, args: tuple, samples=()) -> JudgeOutcome:
+    """samples を渡すと、その出力が判定プログラムで正解になるかを先に確かめる。"""
     lang = LANGUAGES.get(language)
     if lang is None:
         return JudgeOutcome(status=IE, compile_message=f"未対応の言語です: {language}")
     try:
         with cpu_lock.high():  # コードテスト・構文チェックより優先する
+            if samples and (rejected := rejected_samples(args[-1].checker_source, samples)):
+                return JudgeOutcome(status=WA, rejected_samples=rejected)
             return judge_source(lang, source, *args)
+    except CheckerError as e:
+        return JudgeOutcome(status=IE, compile_message=CHECKER_FAILURE_MESSAGE, checker_error=str(e))
     except Exception as e:  # ジャッジ環境側の問題
         log.exception("judge failed")
         return JudgeOutcome(status=IE, compile_message=f"内部エラー: {e}")
@@ -151,17 +162,24 @@ def judge_submission(submission_id: int) -> None:
 
 
 def check_solution(problem_id: int) -> None:
-    """AC チェック: 模範解答を、提出と同じように全ケース（サンプルを含む）で判定して結果を記録する。"""
+    """AC チェック: 模範解答を、提出と同じように全ケース（サンプルを含む）で判定して結果を記録する。
+
+    特別ジャッジでは、サンプルの出力例が正解になるかも確かめる（ほかの判定方法では、模範解答の出力と比べれば分かる）。
+    """
     with SessionLocal() as db:
         problem = db.get(Problem, problem_id)
         if problem is None:
             return
         language, source, args = problem.solution_language, problem.solution_source, _judge_args(problem)
+        special = problem.judge_mode == SPECIAL
+        samples = case_args(c for c in problem.testcases if c.is_sample) if special else []
 
-    outcome = _judge(language, source, args)
+    outcome = _judge(language, source, args, samples)
     cases = args[2]
     result = {
         "total": len(cases),
+        "samples": len(samples),
+        "rejected_samples": outcome.rejected_samples,
         "time_ms": outcome.time_ms,
         "memory_kb": outcome.memory_kb,
         "message": outcome.checker_error or outcome.compile_message,
@@ -173,8 +191,11 @@ def check_solution(problem_id: int) -> None:
             "number": len(outcome.cases),
             "input": display_text(input_data),
             "output": display_text(outcome.output),
-            "expected": display_text(expected),
         }
+        if not special:
+            result["failed"]["expected"] = display_text(expected)
+        elif outcome.checker_message:  # 登録されている出力は使わないので、代わりに見せる
+            result["failed"]["message"] = outcome.checker_message
     with SessionLocal() as db:
         # チェック中に問題が変わったら JUDGING ではなくなっている。その結果は今の問題のものではないので捨てる
         db.execute(

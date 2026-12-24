@@ -180,15 +180,20 @@ class Testcase(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     problem_id: Mapped[int] = mapped_column(ForeignKey("problem.id", ondelete="CASCADE"), index=True)
-    name: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))  # テスト名の「.txt」より前の部分
     # Render 無料プランは永続ディスクが無いので、テストケースも DB に保存する。
     input_data: Mapped[bytes] = mapped_column(LargeBinary)
-    output_data: Mapped[bytes] = mapped_column(LargeBinary)
+    output_data: Mapped[bytes] = mapped_column(LargeBinary)  # 長さ 0 は、まだ登録していないことを表す
     # サンプル（問題ページに入力例・出力例として表示し、コードテストで使う）。ジャッジでも実行される。
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
     note: Mapped[str] = mapped_column(Text, default="")  # サンプルの説明（Markdown）
 
     problem: Mapped[Problem] = relationship(back_populates="testcases")
+
+    @property
+    def file_name(self) -> str:
+        """画面に出すテスト名。"""
+        return f"{self.name}.txt"
 
 
 class Submission(Base):

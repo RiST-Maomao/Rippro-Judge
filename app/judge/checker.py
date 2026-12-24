@@ -3,7 +3,8 @@
 - exact   … 完全一致（行末の空白と末尾の空行の違いは無視）
 - float   … 空白区切りで値を比べ、数値は絶対誤差か相対誤差が許容値以下なら一致とみなす
 - special … 作問者が書いた判定プログラム（testlib の checker と同じ形式）で判定する
-            `checker 入力 提出者の出力 想定解の出力` を実行し、終了コード 0 なら AC、1/2 なら WA。
+            `checker 入力 提出者の出力 空のファイル` を実行し、終了コード 0 なら AC、1/2 なら WA。
+            登録されている出力は使わない（サンプルの出力例は、問題ページに出すためだけのもの）。
 """
 from __future__ import annotations
 
@@ -129,22 +130,23 @@ def compile_checker(source: str) -> Path:
         return binary
 
 
-def run_checker(ws, binary: Path, input_data: bytes, output: bytes, answer: bytes) -> tuple[bool, str]:
+def run_checker(ws, binary: Path, input_data: bytes, output: bytes) -> tuple[bool, str]:
     """判定プログラムを実行して (AC か, 判定プログラムのメッセージ) を返す。"""
     from .sandbox import run_limited, sandbox_dir
 
     check_dir = sandbox_dir(ws.root / "check")
     try:
-        for name, data in (("input.txt", input_data), ("output.txt", output), ("answer.txt", answer)):
+        # testlib は想定解の出力（3 つ目のファイル）も必ず開くので、空のファイルを置く
+        files = {"input.txt": input_data, "output.txt": output, "answer.txt": b""}
+        for name, data in files.items():
             (check_dir / name).write_bytes(data)
+            os.chmod(check_dir / name, 0o644)
         shutil.copyfile(binary, check_dir / "checker")
         os.chmod(check_dir / "checker", 0o755)
-        for name in ("input.txt", "output.txt", "answer.txt"):
-            os.chmod(check_dir / name, 0o644)
         msg_path = ws.io / "checker.txt"
         with open(msg_path, "wb") as msg:
             res = run_limited(
-                ("./checker", "input.txt", "output.txt", "answer.txt"),
+                ("./checker", *files),
                 cwd=check_dir,
                 result_dir=ws.io,
                 stdin=subprocess.DEVNULL,
@@ -178,7 +180,7 @@ def rejected_samples(source: str, samples: list[tuple[str, bytes, bytes]]) -> li
     with Workspace() as ws:
         for name, input_data, output in samples:
             try:
-                ok, message = run_checker(ws, binary, input_data, output, output)
+                ok, message = run_checker(ws, binary, input_data, output)
             except CheckerError as e:
                 raise CheckerError(f"サンプル {name} を判定できませんでした。{e}") from e
             if not ok:
@@ -195,10 +197,10 @@ class Judge:
         if spec.mode == SPECIAL:
             self._binary = compile_checker(spec.checker_source)
 
-    def accepts(self, ws, input_data: bytes, output: bytes, expected: bytes) -> bool:
-        if self.spec.mode == FLOAT:
-            return floats_match(output, expected, self.spec.tolerance)
+    def accepts(self, ws, input_data: bytes, output: bytes, expected: bytes) -> tuple[bool, str]:
+        """(AC か, 判定プログラムのメッセージ) を返す。特別ジャッジ以外では、メッセージは空。"""
         if self.spec.mode == SPECIAL:
-            ok, _ = run_checker(ws, self._binary, input_data, output, expected)
-            return ok
-        return outputs_match(output, expected)
+            return run_checker(ws, self._binary, input_data, output)
+        if self.spec.mode == FLOAT:
+            return floats_match(output, expected, self.spec.tolerance), ""
+        return outputs_match(output, expected), ""

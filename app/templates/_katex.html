@@ -1,4 +1,4 @@
-{# 数式（KaTeX）。.statement の中の $...$ と $$...$$ を描画する。後から差し替えた部分は renderMath(要素) で描画する #}
+{# 数式（KaTeX）。.statement と .math-parts の中の $...$ と $$...$$ を描画する。後から差し替えた部分は renderMath(要素) で描画する #}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script>
   function renderMath(el) {
@@ -11,4 +11,4 @@
 </script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
-  onload="document.querySelectorAll('.statement').forEach(renderMath)"></script>
+  onload="document.querySelectorAll('.statement, .math-parts').forEach(renderMath)"></script>
