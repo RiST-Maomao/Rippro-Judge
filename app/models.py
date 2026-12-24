@@ -123,7 +123,11 @@ class Problem(Base):
     contest_id: Mapped[int] = mapped_column(ForeignKey("contest.id", ondelete="CASCADE"), index=True)
     label: Mapped[str] = mapped_column(String(16))  # A, B, C ...
     title: Mapped[str] = mapped_column(String(200))
+    # 問題文は項目ごとに分けて持つ（どれも Markdown）。見出しは statement.STATEMENT_SECTIONS
     statement: Mapped[str] = mapped_column(Text, default="")
+    constraints: Mapped[str] = mapped_column(Text, default="")
+    input_format: Mapped[str] = mapped_column(Text, default="")
+    output_format: Mapped[str] = mapped_column(Text, default="")
     points: Mapped[int] = mapped_column(Integer, default=100)
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
@@ -172,6 +176,7 @@ class Testcase(Base):
     output_data: Mapped[bytes] = mapped_column(LargeBinary)
     # サンプル（問題ページに入力例・出力例として表示し、コードテストで使う）。ジャッジでも実行される。
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(Text, default="")  # サンプルの説明（Markdown）
 
     problem: Mapped[Problem] = relationship(back_populates="testcases")
 

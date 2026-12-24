@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session
 from .. import config
 from ..auth import current_user, is_admin
 from ..contest import (
-    can_see_contest, can_submit, can_view_problems, group_contests, list_contests, list_problems, team_of,
+    can_see_contest, can_submit, can_view_problems, group_contests, list_contests, list_problems, list_samples,
+    team_of,
 )
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
-from ..judge.worker import natural_key, worker
+from ..judge.worker import worker
 from ..models import AC, Contest, Problem, ProblemAsset, Submission, TeamMember, Testcase
 from ..standings import compute_standings
 from ..web import flash, redirect, render
@@ -126,8 +127,9 @@ def problem_detail(problem_id: int, request: Request, db: Session = Depends(get_
     problem = _get_problem(db, request, problem_id)
     if r := _guard_problems(request, problem.contest):
         return r
-    samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
-    return render(request, db, "problem.html", contest=problem.contest, problem=problem, samples=samples)
+    return render(
+        request, db, "problem.html", contest=problem.contest, problem=problem, samples=list_samples(db, problem_id),
+    )
 
 
 @router.get("/problems/{problem_id}/samples/{case_id}/{kind}.txt")

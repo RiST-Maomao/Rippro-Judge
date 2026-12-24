@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .models import Contest, Problem, Team, TeamMember, User
+from .judge.worker import natural_key
+from .models import Contest, Problem, Team, TeamMember, Testcase, User
 from .timeutil import utcnow
 
 UNSET, BEFORE, RUNNING, ENDED = "unset", "before", "running", "ended"
@@ -59,6 +61,17 @@ def list_problems(db: Session, contest_id: int) -> list[Problem]:
     return list(db.scalars(
         select(Problem).where(Problem.contest_id == contest_id).order_by(Problem.label, Problem.id)
     ))
+
+
+def list_samples(db: Session, problem_id: int, include: Collection[int] = ()) -> list[Testcase]:
+    """問題ページに出すサンプルを表示順に返す。include には、サンプルとして扱いたい他のケースの id を渡せる。
+
+    サンプル以外のケースは大きいことがあるので読み込まない。
+    """
+    cases = db.scalars(select(Testcase).where(
+        Testcase.problem_id == problem_id, or_(Testcase.is_sample.is_(True), Testcase.id.in_(include))
+    ))
+    return sorted(cases, key=lambda c: natural_key(c.name))
 
 
 def team_of(db: Session, user: User | None, contest_id: int) -> Team | None:

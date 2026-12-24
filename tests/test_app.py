@@ -67,8 +67,8 @@ def submit(client, pid, source="int main(){}", language="cpp"):
 def test_full_flow(admin):
     cid = new_contest(admin, "新歓コンテスト")
     pid = new_problem(admin, cid, "A", "足し算", statement="$A+B$ を出力せよ")
-    r = admin.post(f"/admin/problems/{pid}/testcases", files=[
-        ("files", ("input1.txt", b"1 2\n")), ("files", ("output1.txt", b"3\n")),
+    r = admin.post(f"/admin/problems/{pid}", files=[
+        ("testcases", ("input1.txt", b"1 2\n")), ("testcases", ("output1.txt", b"3\n")),
     ])
     assert "1 個のテストケースを登録しました" in r.text
 
@@ -242,17 +242,18 @@ def test_samples_and_images(admin):
     pid = new_problem(admin, cid, "S", "図のある問題", statement="下の図を見よ。\n\n![図1](fig.png)")
 
     # 画面からサンプルを追加・ファイル名に sample を含むケースは自動でサンプル
-    r = admin.post(f"/admin/problems/{pid}/samples", data={"input_text": "1 2", "output_text": "3"})
-    assert "サンプル sample1 を追加しました" in r.text
-    admin.post(f"/admin/problems/{pid}/testcases", files=[
-        ("files", ("sample_2.in", b"5 5\n")), ("files", ("sample_2.out", b"10\n")),
-        ("files", ("big.in", b"7 8\n")), ("files", ("big.out", b"15\n")),
+    r = admin.post(f"/admin/problems/{pid}", data={"sample-new1-input": "1 2", "sample-new1-output": "3"})
+    assert "問題を保存しました" in r.text and "sample1" in r.text
+    admin.post(f"/admin/problems/{pid}", files=[
+        ("testcases", ("sample_2.in", b"5 5\n")), ("testcases", ("sample_2.out", b"10\n")),
+        ("testcases", ("big.in", b"7 8\n")), ("testcases", ("big.out", b"15\n")),
     ])
-    # 画像のアップロード（画像でないファイルは拒否）
-    r = admin.post(f"/admin/problems/{pid}/assets", files=[
-        ("files", ("fig.png", PNG_1PX, "image/png")), ("files", ("evil.svg", b"<svg onload=alert(1)>", "image/svg+xml")),
-    ])
-    assert "1 個の画像を登録しました" in r.text and "evil.svg" in r.text
+    # 画像のアップロード（画像でないファイルが混ざっていたら何も保存しない）
+    svg = ("images", ("evil.svg", b"<svg onload=alert(1)>", "image/svg+xml"))
+    r = admin.post(f"/admin/problems/{pid}", files=[("images", ("fig.png", PNG_1PX, "image/png")), svg])
+    assert "evil.svg" in r.text and admin.get(f"/problems/{pid}/assets/fig.png").status_code == 404
+    r = admin.post(f"/admin/problems/{pid}", files=[("images", ("fig.png", PNG_1PX, "image/png"))])
+    assert "1 個の画像を登録しました" in r.text
 
     page = admin.get(f"/problems/{pid}").text
     assert f'src="/problems/{pid}/assets/fig.png"' in page
@@ -272,7 +273,7 @@ def test_samples_and_images(admin):
     # サンプルから外すと問題ページから消える
     with SessionLocal() as db:
         case_id = db.scalars(select(Testcase.id).where(Testcase.problem_id == pid, Testcase.name == "sample1")).one()
-    admin.post(f"/admin/problems/{pid}/testcases/{case_id}/toggle_sample")
+    admin.post(f"/admin/problems/{pid}", data={"unmake_sample": case_id})
     assert "入力例 2" not in admin.get(f"/problems/{pid}").text
 
 
@@ -299,9 +300,9 @@ def test_judge_mode_and_large_samples(admin):
 
     # 大きいサンプルは先頭だけ表示し、全文はダウンロードできる
     big_in = "200000\n" + "\n".join(str(i) for i in range(200000)) + "\n"
-    admin.post(f"/admin/problems/{p.id}/testcases", files=[
-        ("files", ("sample_big.in", big_in.encode())), ("files", ("sample_big.out", b"42\n")),
-        ("files", ("secret.in", b"1\n")), ("files", ("secret.out", b"2\n")),
+    admin.post(f"/admin/problems/{p.id}", files=[
+        ("testcases", ("sample_big.in", big_in.encode())), ("testcases", ("sample_big.out", b"42\n")),
+        ("testcases", ("secret.in", b"1\n")), ("testcases", ("secret.out", b"2\n")),
     ])
     page = admin.get(f"/problems/{p.id}").text
     assert "全 200001 行" in page and "全部コピー" in page and "199999" not in page
@@ -313,3 +314,164 @@ def test_judge_mode_and_large_samples(admin):
     assert admin.get(f"/problems/{p.id}/samples/{cases['secret']}/input.txt").status_code == 404
     # 管理画面でも大きいサンプルは編集欄を出さない
     assert "ここでは編集できません" in admin.get(f"/admin/problems/{p.id}").text
+
+
+JSON = {"Accept": "application/json"}  # 作問画面の JavaScript からの保存
+
+
+def cases_of(pid) -> dict[str, Testcase]:
+    with SessionLocal() as db:
+        return {c.name: c for c in db.scalars(select(Testcase).where(Testcase.problem_id == pid))}
+
+
+def test_create_problem_in_one_go(admin):
+    """作成画面だけで、本文の各項目・画像・サンプル・テストケースをまとめて登録できる。"""
+    cid = new_contest(admin, "一度に作るコンテスト")
+    page = admin.get(f"/admin/contests/{cid}/problems/new").text
+    assert 'name="label" value="A"' in page  # 問題記号の候補
+    for name in ("constraints", "input_format", "output_format", "images", "testcases", "sample-new__N__-input"):
+        assert f'name="{name}"' in page, name
+
+    r = admin.post(f"/admin/contests/{cid}/problems/new", headers=JSON, data={
+        "label": "A", "title": "部分列", "statement": "文字列 $S$ がある。\n\n![図](fig.png)",
+        "constraints": "- $1 \\leq |S|$", "input_format": "```\n$S$\n```", "output_format": "答えを出力せよ。",
+        "sample-new1-input": "abc", "sample-new1-output": "7", "sample-new1-note": "**7** 通りあります。",
+        "sample-new2-input": "", "sample-new2-output": "", "sample-new2-note": "",  # 空の欄は無視する
+        "sample-new3-input": "", "sample-new3-output": "0", "sample-new3-note": "",  # 入力の無いサンプル
+    }, files=[
+        ("images", ("fig.png", PNG_1PX, "image/png")),
+        ("testcases", ("in/01.txt", b"aa\n")), ("testcases", ("01.out", b"2\n")), ("testcases", ("memo.md", b"x")),
+    ])
+    assert r.status_code == 200, r.text
+    messages = [m for _, m in r.json()["messages"]]
+    assert messages[0] == "問題 A を作成しました。" and any("memo.md" in m for m in messages)
+    pid = int(r.json()["url"].rsplit("/", 1)[1])
+    cases = cases_of(pid)
+    assert cases.keys() == {"01", "sample1", "sample2"}
+    assert (cases["sample1"].input_data, cases["sample1"].output_data) == (b"abc\n", b"7\n")
+    assert cases["sample2"].input_data == b"" and not cases["01"].is_sample
+
+    page = admin.get(f"/problems/{pid}").text
+    order = [page.index(s) for s in (
+        "<h2>問題文</h2>", "<h2>制約</h2>", "<h2>入力</h2>", "<h2>出力</h2>", "入力例 1", "<strong>7</strong> 通り", "入力例 2",
+    )]
+    assert order == sorted(order)
+    assert f'src="/problems/{pid}/assets/fig.png"' in page and '<div class="math-block">$S$</div>' in page
+    assert 'name="label" value="B"' in admin.get(f"/admin/contests/{cid}/problems/new").text
+
+    # 問題文の欄しか無い問題には見出しを付けない
+    old = new_problem(admin, cid, "Z", "見出しなし", statement="本文だけ")
+    page = admin.get(f"/problems/{old}").text
+    assert "本文だけ" in page and "<h2>問題文</h2>" not in page
+    assert "テストケースがまだありません" in admin.post(
+        f"/admin/contests/{cid}/problems/new", data={"label": "Y", "title": "空"}).text
+
+
+def test_save_is_all_or_nothing(admin):
+    cid = new_contest(admin, "保存エラーのコンテスト")
+    pid = new_problem(admin, cid, "A", "元の題名")
+    url = f"/admin/problems/{pid}"
+    for data, files, message in [
+        ({"title": " "}, None, "必須"),
+        ({"points": "abc"}, None, "点数の値が不正"),
+        ({"judge_mode": "special"}, None, "判定プログラムを入力してください"),
+        ({"sample-new1-input": "1", "sample-new1-output": " "}, None, "出力が空のサンプル"),
+        ({}, [("testcases", ("broken.zip", b"not a zip"))], "読み込めませんでした"),
+        ({}, [("images", ("big.png", PNG_1PX + b"x" * 2 * 1024 * 1024, "image/png"))], "2MB"),
+    ]:
+        r = admin.post(url, headers=JSON, data={"title": "新しい題名", "statement": "x", **data}, files=files)
+        assert r.status_code == 400 and message in r.json()["messages"][0][1], message
+    with SessionLocal() as db:
+        assert (db.get(Problem, pid).title, db.get(Problem, pid).statement) == ("元の題名", "")
+        # 作成に失敗したときも、問題は残らない
+        r = admin.post(f"/admin/contests/{cid}/problems/new", headers=JSON, data={
+            "label": "B", "title": "失敗", "sample-new1-input": "1", "sample-new1-output": ""})
+        assert r.status_code == 400
+        assert db.scalars(select(Problem.title).where(Problem.contest_id == cid)).all() == ["元の題名"]
+    # ログインしていなければ保存もプレビューもできない
+    for path in (url, "/admin/preview"):
+        r = TestClient(app).post(path, headers=JSON, data={"title": "x"}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/admin/login"
+
+
+def test_edit_changes_only_sent_fields(admin):
+    """送った欄だけが変わる（複数人が同じ問題の別の欄を直しても、互いに上書きしない）。"""
+    cid = new_contest(admin, "編集のコンテスト")
+    pid = new_problem(admin, cid, "A", "題名", statement="本文", constraints="制約", points="300",
+                      **{"sample-new1-input": "1", "sample-new1-output": "2", "sample-new1-note": "説明",
+                         "sample-new2-input": "3", "sample-new2-output": "4"})
+    url = f"/admin/problems/{pid}"
+    ids = {name: c.id for name, c in cases_of(pid).items()}
+
+    admin.post(url, data={"constraints": "", "output_format": "出力"})  # 空にした欄は消える
+    with SessionLocal() as db:
+        p = db.get(Problem, pid)
+        assert (p.title, p.statement, p.constraints, p.output_format, p.points) == ("題名", "本文", "", "出力", 300)
+
+    # サンプルも変えた欄だけが変わる
+    admin.post(url, data={f"sample-{ids['sample1']}-output": "20"})
+    c = cases_of(pid)["sample1"]
+    assert (c.input_data, c.output_data, c.note) == (b"1\n", b"20\n", "説明")
+
+    # 削除と同時に同じ名前のケースを登録し直せる。追加したサンプルの番号は今あるものの続き
+    r = admin.post(url, headers=JSON, data={
+        "delete_case": [ids["sample1"]], "sample-new1-input": "5", "sample-new1-output": "6",
+    }, files=[("testcases", ("sample1.in", b"9\n")), ("testcases", ("sample1.out", b"9\n")),
+              ("testcases", ("10.in", b"0\n")), ("testcases", ("10.out", b"0\n"))])
+    assert r.status_code == 200, r.text
+    cases = cases_of(pid)
+    assert {n: c.output_data for n, c in cases.items()} == {
+        "sample1": b"9\n", "sample2": b"4\n", "sample3": b"6\n", "10": b"0\n"}
+    assert cases["sample1"].note == ""
+    # サンプルにする・外す
+    admin.post(url, data={"make_sample": cases["10"].id, "unmake_sample": cases["sample2"].id})
+    assert {n for n, c in cases_of(pid).items() if c.is_sample} == {"10", "sample1", "sample3"}
+
+    # 1000 件を超えるケースもまとめて削除できる（フォームの項目数の上限は、既定では 1000）
+    r = admin.post(url, headers=JSON, data={"delete_case": list(range(10**6, 10**6 + 1500))}, files={"images": ("", b"")})
+    assert r.status_code == 200, r.text
+
+    # 他の問題のケースは、id を指定しても変えられない
+    other = new_problem(admin, cid, "B", "別の問題")
+    admin.post(f"/admin/problems/{other}", data={"delete_case": cases["10"].id, "unmake_sample": cases["10"].id})
+    assert cases_of(pid)["10"].is_sample
+
+
+def test_preview_does_not_save(admin):
+    cid = new_contest(admin, "プレビューのコンテスト")
+    r = admin.post("/admin/preview", data={
+        "label": "A", "title": "下書き", "statement": ":::details 部分列とは\n説明\n:::", "constraints": "- $N$",
+        "sample-new1-input": "1", "sample-new1-output": "2", "sample-new1-note": "",
+    })
+    assert "<summary>部分列とは</summary>" in r.text and "<h2>制約</h2>" in r.text and "入力例 1" in r.text
+    assert "<html" not in r.text  # 差し込む部分だけを返す
+
+    pid = new_problem(admin, cid, "A", "保存済み", statement="元の本文",
+                      **{"sample-new1-input": "1", "sample-new1-output": "111", "sample-new2-output": "222"})
+    admin.post(f"/admin/problems/{pid}", files=[
+        ("testcases", ("x.in", b"x\n")), ("testcases", ("x.out", b"333\n")),
+        ("testcases", ("sample_big.in", b"7\n" * 3000)), ("testcases", ("sample_big.out", b"444\n"))])
+    before = cases_of(pid)
+    r = admin.post(f"/admin/preview?problem_id={pid}", data={
+        "title": "保存済み", "statement": "直した本文", f"sample-{before['sample1'].id}-output": "999",
+        "delete_case": before["sample2"].id, "make_sample": before["x"].id,
+    })
+    assert "直した本文" in r.text and "999" in r.text and "333" in r.text and "444" in r.text
+    assert "111" not in r.text and "222" not in r.text and "全 3000 行" in r.text
+    with SessionLocal() as db:
+        assert db.get(Problem, pid).statement == "元の本文"
+    after = cases_of(pid)
+    assert after.keys() == before.keys() and after["sample1"].output_data == b"111\n" and not after["x"].is_sample
+
+
+def test_old_statement_is_split_into_fields(admin):
+    """見出しを付けて 1 つの欄に書かれた以前の問題文は、編集画面で欄ごとに分けて表示する。"""
+    cid = new_contest(admin, "以前の問題文")
+    text = "## 問題文\n\n本文\n\n## 制約\n\n- 制約 1\n\n## 入力\n\n入力の形式\n\n## 出力\n\n答え"
+    pid = new_problem(admin, cid, "A", "以前の問題", statement=text)
+    page = admin.get(f"/admin/problems/{pid}").text
+    assert "欄ごとに分けました" in page and "data-send-all" in page
+    assert ">\n- 制約 1</textarea>" in page.replace("\r\n", "\n")
+    with SessionLocal() as db:
+        assert db.get(Problem, pid).statement == text  # 表示しただけでは変わらない
+    assert admin.get(f"/problems/{pid}").text.count("<h2>制約</h2>") == 1

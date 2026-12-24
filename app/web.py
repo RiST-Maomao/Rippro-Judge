@@ -13,7 +13,7 @@ from .contest import PHASE_LABELS, contest_phase, team_of
 from .judge.checker import JUDGE_MODES
 from .judge.languages import LANGUAGES
 from .models import PENDING_STATUSES
-from .statement import render_statement
+from .statement import STATEMENT_SECTIONS, render_statement
 from .timeutil import fmt_elapsed, fmt_jst, to_input_value, utcnow
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -26,6 +26,7 @@ templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
 templates.env.globals["phase_of"] = contest_phase
 templates.env.globals["LANGUAGES"] = LANGUAGES
 templates.env.globals["JUDGE_MODES"] = JUDGE_MODES
+templates.env.globals["STATEMENT_SECTIONS"] = STATEMENT_SECTIONS
 
 
 _STATIC_DIR = Path(__file__).parent / "static"

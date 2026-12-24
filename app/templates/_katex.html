@@ -1,0 +1,14 @@
+{# 数式（KaTeX）。.statement の中の $...$ と $$...$$ を描画する。後から差し替えた部分は renderMath(要素) で描画する #}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script>
+  function renderMath(el) {
+    if (!window.renderMathInElement) return; // KaTeX の読み込み前（読み込みが終わると下の onload で描画される）
+    renderMathInElement(el, {
+      delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }],
+      throwOnError: false,
+    });
+  }
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="document.querySelectorAll('.statement').forEach(renderMath)"></script>

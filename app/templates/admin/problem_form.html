@@ -1,26 +1,91 @@
 {% extends "base.html" %}
-{% block title %}{{ "問題の追加" if is_new else "問題の編集" }}{% endblock %}
-{% block content %}
-<p><a href="/admin/contests/{{ contest.id }}">← {{ contest.name }} の管理に戻る</a></p>
-<h1>{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}</h1>
-{% if not is_new %}
-<nav class="subnav">
-  <a href="#statement-form">問題文</a>
-  <a href="#samples">サンプル</a>
-  <a href="#assets">画像</a>
-  <a href="#testcases">テストケース</a>
-  <a href="/problems/{{ problem.id }}">参加者画面で確認 →</a>
-</nav>
-{% endif %}
+{% block title %}{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}{% endblock %}
+{% block head %}{% include "_katex.html" %}{% endblock %}
+{% block main_class %} wrap-wide{% endblock %}
+{% block flashes %}{% endblock %}{# メッセージは保存ボタンの上に出す #}
 
-<section class="card" id="statement-form">
-  <form method="post" action="{{ '/admin/contests/%d/problems/new'|format(contest.id) if is_new else '/admin/problems/' ~ problem.id }}" class="form grid2">
-    <label>問題記号（A, B, ... 並び順に使用）<input name="label" value="{{ problem.label }}" maxlength="16" required></label>
-    <label>問題名<input name="title" value="{{ problem.title }}" maxlength="200" required></label>
-    <label>点数<input type="number" name="points" value="{{ problem.points }}" min="0" required></label>
-    <label>実行時間制限 (ms)<input type="number" name="time_limit_ms" value="{{ problem.time_limit_ms }}" min="100" max="20000" required></label>
-    <label>メモリ制限 (MB)<input type="number" name="memory_limit_mb" value="{{ problem.memory_limit_mb }}" min="16" max="1024" required></label>
-    <fieldset class="span2 judge-mode">
+{# 本文の各欄の記入例。「例を入れる」を押すとそのまま欄に入る #}
+{% set EXAMPLES = {
+  "statement": "整数 $A$, $B$ が与えられます。$A+B$ を出力してください。",
+  "constraints": "- $1 \\leq N \\leq 2 \\times 10^5$\n- $1 \\leq A_i \\leq 10^9$\n- 入力はすべて整数",
+  "input_format": "入力は以下の形式で標準入力から与えられる。\n\n```\n$N$\n$A_1$ $A_2$ $\\ldots$ $A_N$\n```",
+  "output_format": "答えを出力せよ。",
+} %}
+
+{# サンプル 1 件分の欄。key は登録済みならケースの id、新しいサンプルなら new<番号>。
+   textarea の開始タグの直後の改行は HTML で無視される（無いと、空行で始まる内容の 1 行目が消える） #}
+{% macro sample_card(key, case=none) %}
+{% set pin = sample_preview(case.input_data) if case else none %}
+{% set pout = sample_preview(case.output_data) if case else none %}
+<div class="sample-card">
+  <div class="card-head">
+    <h3>{{ case.name if case else "新しいサンプル" }}</h3>
+    <span class="row-actions">
+      {% if case %}
+      <label class="check"><input type="checkbox" name="unmake_sample" value="{{ case.id }}"> サンプルから外す</label>
+      <label class="check danger"><input type="checkbox" name="delete_case" value="{{ case.id }}"> 削除</label>
+      {% else %}
+      <button type="button" class="link danger small" data-cancel-sample>取り消し</button>
+      {% endif %}
+    </span>
+  </div>
+  {% if case and (pin.truncated or pout.truncated) %}
+  <p class="muted small">大きいサンプルのため、ここでは編集できません（入力 {{ pin.size }}・出力 {{ pout.size }}）。変更するときは、同じ名前のテストケースとしてアップロードし直してください。</p>
+  <div class="grid2">
+    <div><span class="field-label">入力（先頭）</span><pre>{{ pin.text }}</pre></div>
+    <div><span class="field-label">出力（先頭）</span><pre>{{ pout.text }}</pre></div>
+  </div>
+  {% else %}
+  <div class="grid2">
+    <label>入力<textarea name="sample-{{ key }}-input" rows="4" class="code" spellcheck="false">
+{{ case.input_data.decode("utf-8", "replace") if case }}</textarea></label>
+    <label>出力<textarea name="sample-{{ key }}-output" rows="4" class="code" spellcheck="false">
+{{ case.output_data.decode("utf-8", "replace") if case }}</textarea></label>
+  </div>
+  {% endif %}
+  <label>説明（任意）<textarea name="sample-{{ key }}-note" rows="2" class="code" spellcheck="false" data-markdown placeholder="例: $1+2=3$ なので $3$ を出力します。">
+{{ case.note if case }}</textarea></label>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="page-nav">
+  <a href="/admin/contests/{{ contest.id }}">← {{ contest.name }} の管理に戻る</a>
+  {% if not is_new %}<a href="/problems/{{ problem.id }}">参加者画面で確認 →</a>{% endif %}
+</div>
+<h1>{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}</h1>
+
+<div class="problem-editor" id="problem-editor">
+<div class="editor-tabs">
+  <button type="button" class="btn btn-small" data-show="editor">編集</button>
+  <button type="button" class="btn btn-small btn-ghost" data-show="preview">プレビュー</button>
+</div>
+
+<div class="editor-pane">
+<form id="problem-form" class="form" method="post" enctype="multipart/form-data" autocomplete="off"
+  action="{{ '/admin/contests/%d/problems/new'|format(contest.id) if is_new else '/admin/problems/%d'|format(problem.id) }}"
+  data-preview-url="/admin/preview{{ '' if is_new else '?problem_id=%d'|format(problem.id) }}"
+  data-asset-base="/problems/{{ 'new' if is_new else problem.id }}/assets/"
+  data-max-image-bytes="{{ max_image_bytes }}"
+  {{ "data-new" if is_new }} {{ "data-send-all" if is_new or was_split }}>
+  <nav class="subnav">
+    <a href="#settings">設定</a>
+    <a href="#statement-form">問題文</a>
+    <a href="#assets">画像</a>
+    <a href="#samples">サンプル</a>
+    <a href="#testcases">テストケース</a>
+  </nav>
+
+  <section class="card" id="settings">
+    <h2>設定</h2>
+    <div class="settings-grid">
+      <label title="A, B, ... 問題一覧の並び順に使います">問題記号<input name="label" value="{{ problem.label }}" maxlength="16" required></label>
+      <label class="wide">問題名<input name="title" value="{{ problem.title }}" maxlength="200" required></label>
+      <label>点数<input type="number" name="points" value="{{ problem.points }}" min="0" required></label>
+      <label>実行時間制限 (ms)<input type="number" name="time_limit_ms" value="{{ problem.time_limit_ms }}" min="100" max="20000" required></label>
+      <label>メモリ制限 (MB)<input type="number" name="memory_limit_mb" value="{{ problem.memory_limit_mb }}" min="16" max="1024" required></label>
+    </div>
+    <fieldset class="judge-mode">
       <legend>判定方法</legend>
       <div class="radio-row">
         {% for key, label in JUDGE_MODES.items() %}
@@ -47,7 +112,8 @@ int main(int argc, char* argv[]) {
     // ans: 想定解の出力（必要なら ans.readLong() などで読む）
     if (a + b != s) quitf(_wa, &quot;a + b = %lld, expected %lld&quot;, a + b, s);
     quitf(_ok, &quot;correct&quot;);
-}">{{ problem.checker_source }}</textarea>
+}">
+{{ problem.checker_source }}</textarea>
         </label>
         <p class="muted small">
           <code>checker 入力 提出者の出力 想定解の出力</code> の形で実行され、終了コード 0 なら AC、それ以外なら WA です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
@@ -56,127 +122,114 @@ int main(int argc, char* argv[]) {
         </p>
       </div>
     </fieldset>
-    <label class="span2">問題文（Markdown。数式は $...$ / $$...$$、画像は ![説明](ファイル名) で書けます）
-      <textarea name="statement" rows="18" class="code">{{ problem.statement }}</textarea>
-    </label>
-    <p class="span2 muted small">入力例・出力例は問題文に書かず、下の「サンプル」に登録してください（問題ページにコピーボタン付きで表示され、コードテストでも使われます）。</p>
-    <div class="span2">
-      <button class="btn" type="submit">{{ "作成" if is_new else "保存" }}</button>
-      {% if not is_new %}<a class="btn btn-ghost" href="/problems/{{ problem.id }}">参加者画面で確認</a>{% endif %}
-    </div>
-  </form>
-</section>
+  </section>
 
-{% if not is_new %}
-{% set samples = cases|selectattr("is_sample")|list %}
-<section class="card" id="samples">
-  <h2>サンプル（{{ samples|length }} 件）</h2>
-  <p class="muted small">サンプルは問題ページに「入力例 / 出力例」として表示され、ジャッジでも実行されます。</p>
-  {% for c in samples %}
-  <form method="post" action="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/update" class="form sample-edit">
-    <div class="card-head"><h3>{{ c.name }}</h3>
-      <span>
-        {% if not (sample_preview(c.input_data).truncated or sample_preview(c.output_data).truncated) %}<button class="btn btn-small" type="submit">保存</button>{% endif %}
-        <button class="btn btn-small btn-ghost" type="submit" formaction="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/toggle_sample">サンプルから外す</button>
-        <button class="btn btn-small btn-ghost danger" type="submit" formaction="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/delete" onclick="return confirm('ケース {{ c.name }} を削除しますか？')">削除</button>
-      </span>
-    </div>
-    {% set pin, pout = sample_preview(c.input_data), sample_preview(c.output_data) %}
-    {% if pin.truncated or pout.truncated %}
-    <p class="muted small">大きいサンプルのため、ここでは編集できません（入力 {{ pin.size }}・出力 {{ pout.size }}）。変更するときはテストケースとしてアップロードし直してください。</p>
-    <div class="grid2">
-      <div><span class="field-label">入力（先頭）</span><pre>{{ pin.text }}</pre></div>
-      <div><span class="field-label">出力（先頭）</span><pre>{{ pout.text }}</pre></div>
-    </div>
-    {% else %}
-    <div class="grid2">
-      <label>入力<textarea name="input_text" rows="5" class="code">{{ c.input_data.decode("utf-8", "replace") }}</textarea></label>
-      <label>出力<textarea name="output_text" rows="5" class="code">{{ c.output_data.decode("utf-8", "replace") }}</textarea></label>
-    </div>
+  <section class="card" id="statement-form">
+    <h2>問題文</h2>
+    {% if was_split %}
+    <p class="flash flash-info">以前の書き方の問題文を、見出しをもとに欄ごとに分けました。保存すると反映されます（保存するまで問題ページは変わりません）。</p>
     {% endif %}
-  </form>
-  {% endfor %}
-  <form method="post" action="/admin/problems/{{ problem.id }}/samples" class="form sample-edit">
-    <h3>サンプルを追加</h3>
-    <div class="grid2">
-      <label>入力<textarea name="input_text" rows="5" class="code" required></textarea></label>
-      <label>出力<textarea name="output_text" rows="5" class="code" required></textarea></label>
+    <div class="md-toolbar" role="toolbar" aria-label="入力補助">
+      <button type="button" data-tool="bold" title="太字: **文字**"><strong>太字</strong></button>
+      <button type="button" data-tool="code" title="文字列や変数名など: `文字`"><code>abc</code></button>
+      <button type="button" data-tool="math" title="数式: $N$">$ 数式 $</button>
+      <button type="button" data-tool="list" title="箇条書き: - 項目">・箇条書き</button>
+      <button type="button" data-tool="block" title="枠で囲む: ``` で挟む">枠</button>
+      <button type="button" data-tool="details" title="クリックで開く説明: :::details タイトル">▸ 折りたたみ</button>
+      <button type="button" data-tool="image" title="画像を選んで、カーソルの位置に入れる">画像</button>
     </div>
-    <div><button class="btn" type="submit">追加</button></div>
-  </form>
-</section>
-
-<section class="card" id="assets">
-  <h2>画像（{{ problem.assets|length }} 件）</h2>
-  <form method="post" action="/admin/problems/{{ problem.id }}/assets" enctype="multipart/form-data" class="form">
-    <label>画像ファイル（PNG / JPEG / GIF / WebP、1 枚 2MB まで、複数可）
-      <input type="file" name="files" accept="image/png,image/jpeg,image/gif,image/webp" multiple required>
-    </label>
-    <div><button class="btn" type="submit">アップロード</button></div>
-  </form>
-  {% if problem.assets %}
-  <div class="asset-grid">
-    {% for a in problem.assets %}
-    <figure class="asset">
-      <img src="/problems/{{ problem.id }}/assets/{{ a.name|urlencode }}" alt="{{ a.name }}" loading="lazy">
-      <figcaption>
-        <code id="asset-md-{{ a.id }}">![{{ a.name.rsplit('.', 1)[0] }}]({{ a.name }})</code>
-        <button type="button" class="btn btn-small btn-ghost" data-copy-target="asset-md-{{ a.id }}">コピー</button>
-        <form method="post" action="/admin/problems/{{ problem.id }}/assets/{{ a.id }}/delete" class="inline" onsubmit="return confirm('画像 {{ a.name }} を削除しますか？')">
-          <button class="link danger small">削除</button>
-        </form>
-      </figcaption>
-    </figure>
+    {% for key, title in STATEMENT_SECTIONS.items() %}
+    <div class="field">
+      <div class="field-head">
+        <label for="field-{{ key }}">{{ title }}</label>
+        {% if key != "statement" %}<button type="button" class="link small" data-use-example="field-{{ key }}">例を入れる</button>{% endif %}
+      </div>
+      <textarea id="field-{{ key }}" name="{{ key }}" rows="{{ 10 if key == 'statement' else 4 }}" class="code"
+        spellcheck="false" data-markdown data-section="{{ key }}" placeholder="{{ EXAMPLES[key] }}">
+{{ sections[key] }}</textarea>
+    </div>
     {% endfor %}
-  </div>
-  <p class="muted small">表示されている Markdown をコピーして問題文に貼り付けてください。</p>
-  {% endif %}
-</section>
+    <details class="help">
+      <summary class="muted small">書き方</summary>
+      <ul class="muted small">
+        <li>「問題文」「制約」「入力」「出力」の見出しは自動で付きます。空の欄は表示されません。</li>
+        <li>数式は <code>$...$</code>（行内）と <code>$$...$$</code>（中央）。<code>```</code> で囲んだ枠の中でも使えます。</li>
+        <li>小見出しは <code>### 部分点</code>、箇条書きは <code>- 項目</code>、表は <code>| a | b |</code> のように書けます。</li>
+        <li>折りたたみは、<code>:::details 部分列とは</code> の行と <code>:::</code> の行で説明を挟みます。</li>
+        <li>入力例・出力例はここに書かず、下の「サンプル」に登録してください（コードテストとジャッジでも使われます）。</li>
+      </ul>
+    </details>
+  </section>
 
-<section class="card" id="testcases">
-  <h2>テストケース（{{ cases|length }} 件）</h2>
-  <form method="post" action="/admin/problems/{{ problem.id }}/testcases" enctype="multipart/form-data" class="form">
+  <section class="card" id="assets">
+    <h2>画像</h2>
+    <label>画像ファイル（PNG / JPEG / GIF / WebP、1 枚 2MB まで、複数可）
+      <input type="file" name="images" accept="image/png,image/jpeg,image/gif,image/webp" multiple>
+    </label>
+    <p class="muted small">本文の欄に画像を貼り付け（Ctrl+V）・ドラッグしても追加できます。</p>
+    <div class="asset-grid" id="image-list">
+      {% for a in assets %}
+      <figure class="asset" data-image="{{ a.name }}">
+        <img src="/problems/{{ problem.id }}/assets/{{ a.name|urlencode }}" alt="" loading="lazy">
+        <figcaption>
+          <code>{{ a.name }}</code>
+          <button type="button" class="btn btn-small btn-ghost" data-insert-image>本文に入れる</button>
+          <label class="check danger"><input type="checkbox" name="delete_image" value="{{ a.id }}"> 削除</label>
+        </figcaption>
+      </figure>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card" id="samples">
+    <h2>サンプル</h2>
+    <p class="muted small">問題ページに「入力例 / 出力例」として表示され、ジャッジでも実行されます。入力の無い問題では、入力を空のままにしてください。</p>
+    <div id="sample-list">
+      {% for c in samples %}{{ sample_card(c.id, c) }}{% endfor %}
+    </div>
+    <div><button type="button" class="btn btn-ghost btn-small" id="add-sample">＋ サンプルを追加</button></div>
+  </section>
+
+  <section class="card" id="testcases">
+    <h2>テストケース{% if cases %}（{{ cases|length }} 件）{% endif %}</h2>
     <label>ファイルを選択（複数可・zip 可）
-      <input type="file" name="files" multiple required>
+      <input type="file" name="testcases" multiple>
     </label>
     <p class="muted small">
       <code>input1.txt</code> と <code>output1.txt</code> のように番号で対応付けます。
       <code>xxx.in</code> / <code>xxx.out</code>、zip 内の <code>in/xxx.txt</code> / <code>out/xxx.txt</code> にも対応。
       同じ名前のケースは上書きされます。名前に <code>sample</code> を含むケースは自動でサンプルになります。
     </p>
-    <div><button class="btn" type="submit">アップロード</button></div>
-  </form>
+    {% if cases %}
+    <table class="table case-table">
+      <thead><tr><th>ケース名</th><th class="num">入力</th><th class="num">出力</th><th>サンプル</th>
+        <th><label class="check"><input type="checkbox" data-check-all="delete_case"> 削除</label></th></tr></thead>
+      <tbody>
+      {% for c in cases %}
+        <tr>
+          <td><a href="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}">{{ c.name }}</a></td>
+          <td class="num">{{ c.input_size }} B</td>
+          <td class="num">{{ c.output_size }} B</td>
+          <td>{% if c.is_sample %}<span class="verdict v-ac">サンプル</span>
+            {% else %}<label class="check"><input type="checkbox" name="make_sample" value="{{ c.id }}"> サンプルにする</label>{% endif %}</td>
+          <td><label class="check danger"><input type="checkbox" name="delete_case" value="{{ c.id }}"> 削除</label></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
 
-  {% if cases %}
-  <table class="table">
-    <thead><tr><th>ケース名</th><th class="num">入力</th><th class="num">出力</th><th>サンプル</th><th></th></tr></thead>
-    <tbody>
-    {% for c in cases %}
-      <tr>
-        <td><a href="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}">{{ c.name }}</a></td>
-        <td class="num">{{ c.input_data|length }} B</td>
-        <td class="num">{{ c.output_data|length }} B</td>
-        <td>
-          <form method="post" action="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/toggle_sample" class="inline">
-            {% if c.is_sample %}<span class="verdict v-ac">サンプル</span> <button class="link small">外す</button>
-            {% else %}<button class="link small">サンプルにする</button>{% endif %}
-          </form>
-        </td>
-        <td>
-          <form method="post" action="/admin/problems/{{ problem.id }}/testcases/{{ c.id }}/delete" class="inline" onsubmit="return confirm('ケース {{ c.name }} を削除しますか？')">
-            <button class="link danger">削除</button>
-          </form>
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <form method="post" action="/admin/problems/{{ problem.id }}/testcases/delete_all" class="inline" onsubmit="return confirm('全てのテストケースを削除しますか？')">
-    <button class="btn btn-small btn-ghost danger">全て削除</button>
-  </form>
-  {% endif %}
-</section>
+  <div class="save-bar">
+    <div id="messages" aria-live="polite">
+      {% for category, message in flashes %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}
+    </div>
+    <button class="btn" type="submit">{{ "作成" if is_new else "保存" }}</button>
+    <span id="save-status" class="muted small"></span>
+  </div>
+</form>
 
+{% if not is_new %}
 <section class="card">
   <h2>その他の操作</h2>
   <form method="post" action="/admin/problems/{{ problem.id }}/rejudge" class="inline" onsubmit="return confirm('この問題の全提出をリジャッジしますか？')">
@@ -187,19 +240,27 @@ int main(int argc, char* argv[]) {
   </form>
 </section>
 {% endif %}
+</div>
+
+<aside class="preview-pane" aria-label="プレビュー">
+  <p class="preview-head"><strong>プレビュー</strong> <span id="preview-status" class="muted small"></span></p>
+  <div id="preview"></div>
+</aside>
+</div>
+
+<template id="sample-template">{{ sample_card("new__N__") }}</template>
+<template id="image-template">
+  <figure class="asset">
+    <img alt="">
+    <figcaption>
+      <code></code> <span class="badge">未保存</span>
+      <button type="button" class="btn btn-small btn-ghost" data-insert-image>本文に入れる</button>
+      <button type="button" class="link danger small" data-cancel-image>取り消し</button>
+    </figcaption>
+  </figure>
+</template>
 {% endblock %}
 {% block scripts %}
 <script src="{{ static_url("common.js") }}"></script>
-<script>
-  // 選んだ判定方法の設定欄だけを表示する
-  (function () {
-    const radios = document.querySelectorAll("input[name=judge_mode]");
-    const update = () => {
-      const mode = document.querySelector("input[name=judge_mode]:checked")?.value;
-      document.querySelectorAll("[data-mode]").forEach((el) => { el.hidden = el.dataset.mode !== mode; });
-    };
-    radios.forEach((r) => r.addEventListener("change", update));
-    update();
-  })();
-</script>
+<script src="{{ static_url("problem_form.js") }}"></script>
 {% endblock %}

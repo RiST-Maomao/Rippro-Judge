@@ -30,7 +30,7 @@ def test_upgrade_legacy_db_keeps_data(tmp_path):
         conn.execute(text("INSERT INTO team (id, name, password_hash, created_at) VALUES (1, 'old', 'x', :t)"), {"t": now})
         conn.execute(text(
             "INSERT INTO problem (id, label, title, statement, points, time_limit_ms, memory_limit_mb)"
-            " VALUES (1, 'A', 'p', '', 100, 2000, 256)"
+            " VALUES (1, 'A', 'p', '本文', 100, 2000, 256)"
         ))
         conn.execute(text(
             "INSERT INTO submission (id, team_id, problem_id, language, source, status, submitted_at, compile_message)"
@@ -51,13 +51,22 @@ def test_upgrade_legacy_db_keeps_data(tmp_path):
         assert len(conn.execute(text("SELECT join_code FROM team")).scalar()) == 8
         # 既存の提出が外部キーの連鎖削除で消えていない
         assert conn.execute(text("SELECT count(*) FROM submission")).scalar() == 1
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0006"
         # 既存の問題・チームは最初のコンテストに入る
         assert conn.execute(text("SELECT contest_id FROM problem")).scalar() == 1
         assert conn.execute(text("SELECT contest_id FROM team")).scalar() == 1
+        # 既存の問題文はそのまま残り、項目別の欄は空
+        assert conn.execute(text("SELECT statement, constraints, input_format, output_format FROM problem")).all() == [
+            ("本文", "", "", "")]
 
     run_migrations(engine)  # 2 回目は何もしない
 
+    # 0006 を戻すと、項目別の欄は見出し付きで statement に入る
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE problem SET constraints = '- N', output_format = '答え'"))
+        cfg.attributes["connection"] = conn
+        command.downgrade(cfg, "0005")
+        assert conn.execute(text("SELECT statement FROM problem")).scalar() == "本文\n\n## 制約\n\n- N\n\n## 出力\n\n答え"
 
 
 def test_upgrade_moves_team_membership(tmp_path):
