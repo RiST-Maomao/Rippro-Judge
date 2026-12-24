@@ -58,6 +58,18 @@ def test_statement_details():
     assert "<details>" not in str(render_statement("::: note\n:::\n\n    :::details コード"))
 
 
+def test_statement_image_width():
+    def render(text):
+        return str(render_statement(text, "/a/"))
+
+    assert '<img src="/a/%E5%9B%B31.png" alt="$N$ の図" width="300" loading="lazy"' in render("左 ![$N$ の図](図1.png =300x) 右")
+    assert render("| ![a](a.png =80x) | ![b](b.png =90x) |\n|-|-|").count("width=") == 2
+    assert "width" not in render("![a](a.png)")
+    # 似ているだけのものは普通の文
+    for text in ("`![a](a.png =300x)`", "![a](a.png =300)", "![a](a.png =x)", "![a](javascript:x =300x)"):
+        assert "<img" not in render(text), text
+
+
 def test_statement_math_in_code_block():
     assert '<div class="math-block">$N$\n$A_1$ $A_2$</div>' in str(render_statement("```\n$N$\n$A_1$ $A_2$\n```"))
     assert "<pre><code" in str(render_statement("```text\n$N$\n```"))  # 言語名を付けるとそのまま

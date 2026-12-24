@@ -54,6 +54,7 @@
       return;
     }
     previewStatus.textContent = "";
+    if (resizing) { schedulePreview(300); return; } // ドラッグしている画像を入れ替えない
 
     const template = document.createElement("template"); // この中の画像はまだ読み込まれない
     template.innerHTML = html;
@@ -66,7 +67,7 @@
         const note = document.createElement("span");
         note.className = "flash flash-warn";
         note.textContent = `画像「${name ?? src}」が見つかりません`;
-        img.replaceWith(note);
+        (img.closest(".resizable") ?? img).replaceWith(note);
       });
     }
     const wasOpen = [...preview.querySelectorAll("details")].map((d) => d.open);
@@ -75,6 +76,7 @@
     next.append(template.content);
     next.querySelectorAll(".statement").forEach((el) => renderMath(el));
     preview.replaceChildren(...next.childNodes);
+    addResizeHandles();
     if (document.activeElement.matches("#problem-form textarea")) showInPreview(document.activeElement);
   }
 
@@ -100,6 +102,62 @@
     if (y < pane.top + 48 || y > pane.bottom - 24) {
       previewPane.scrollBy({ top: y - (pane.top + pane.bottom) / 2, behavior: "smooth" });
     }
+  }
+
+  // ---------- 画像の大きさ（プレビューの画像の右端をドラッグすると、本文の「=400x」を書き換える） ----------
+  const IMAGE_SYNTAX = /!\[([^[\]]*)\]\(([^\s()]+)(?: +=(\d{1,4})x)?\)/g; // 説明、ファイル名、幅（px）
+  let resizing = false;
+
+  function addResizeHandles() {
+    for (const field of form.querySelectorAll("[data-markdown]")) {
+      const images = [...sectionOf(field)?.querySelectorAll("img") ?? []];
+      // 数が合わないとき（コードの中に画像の書き方があるなど）は、どれを書き換えればよいか分からないので付けない
+      if (images.length !== [...field.value.matchAll(IMAGE_SYNTAX)].length) continue;
+      images.forEach((img, index) => addResizeHandle(img, (width) => setImageWidth(field, index, width)));
+    }
+  }
+
+  function addResizeHandle(img, onResize) {
+    const box = document.createElement("span");
+    const handle = document.createElement("span");
+    box.className = "resizable";
+    handle.className = "resize-handle";
+    handle.title = "ドラッグして大きさを変える";
+    img.draggable = false; // 端をつかみ損ねたときに、画像そのもののドラッグが始まらないように
+    img.replaceWith(box);
+    box.append(img, handle);
+
+    handle.addEventListener("pointerdown", (down) => {
+      if (down.button !== 0) return;
+      down.preventDefault();
+      handle.setPointerCapture(down.pointerId);
+      resizing = true;
+      const startWidth = img.width;
+      let width = null;
+      const onMove = (e) => {
+        // 画像は中央にあって左右に広がるので、動かした距離の 2 倍だけ幅を変える
+        img.width = Math.max(40, Math.round((startWidth + 2 * (e.clientX - down.clientX)) / 10) * 10);
+        width = img.width; // 実際に表示された幅（本文の幅より大きくはならない）
+        box.dataset.width = `${width} px`;
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("lostpointercapture", () => {
+        handle.removeEventListener("pointermove", onMove);
+        delete box.dataset.width;
+        if (width && width !== startWidth) onResize(width);
+        resizing = false;
+      }, { once: true });
+    });
+  }
+
+  function setImageWidth(field, index, width) {
+    const image = [...field.value.matchAll(IMAGE_SYNTAX)][index];
+    if (!image) return;
+    const scroll = scrollY;
+    field.setSelectionRange(image.index, image.index + image[0].length);
+    insertText(field, `![${image[1]}](${image[2]} =${width}x)`);
+    field.blur();
+    scrollTo(0, scroll); // 書き換えた欄へスクロールした分を戻す
   }
 
   // ---------- 表示の切り替え（編集・両方・プレビュー） ----------
@@ -143,7 +201,7 @@
   form.addEventListener("focusin", (e) => {
     lastField = e.target;
     if (e.target.matches("[data-markdown]")) target = e.target;
-    if (e.target.matches("textarea")) showInPreview(e.target);
+    if (e.target.matches("textarea") && !resizing) showInPreview(e.target);
   });
 
   // execCommand で入れると、Ctrl+Z で元に戻せる
@@ -193,6 +251,7 @@
   const newImages = new Map(); // まだ保存していない画像: ファイル名 → { file, url, figure }
   const savedImages = new Set([...imageList.querySelectorAll("[data-image]")].map((el) => el.dataset.image));
   let insertPicked = false; // 「画像」ボタンから選んだときは本文にも入れる
+  const INSERT_WIDTH = 400; // 大きい画像は、まずこの幅（px）で本文に入れる
 
   // 選んだファイルを input に入れ直す（選び直しても前に選んだ画像が消えないように）
   function syncImageInput() {
@@ -202,8 +261,9 @@
     onEdit(0);
   }
 
-  function addImages(files, { insert = false, keepBoth = false } = {}) {
+  async function addImages(files, { insert = false, keepBoth = false } = {}) {
     const errors = [];
+    const added = [];
     for (const file of files) {
       if (!imageInput.accept.split(",").includes(file.type)) {
         errors.push(["error", `${file.name}: PNG / JPEG / GIF / WebP の画像のみ追加できます。`]);
@@ -227,10 +287,11 @@
       figure.querySelector("code").textContent = name;
       imageList.append(figure);
       newImages.set(name, { file: new File([file], name, { type: file.type }), url, figure });
-      if (insert) insertImage(name);
+      added.push(figure);
     }
     showMessages(errors);
     syncImageInput();
+    if (insert) for (const figure of added) await insertImage(figure);
   }
 
   function cancelImage(name) {
@@ -241,8 +302,12 @@
     newImages.delete(name);
   }
 
-  function insertImage(name) {
-    surround(`![${name.replace(/\.[^.]*$/, "")}](${name})`, "", "", true);
+  async function insertImage(figure) {
+    const name = figure.dataset.image;
+    const img = figure.querySelector("img");
+    await img.decode().catch(() => {}); // 大きさが分かるまで待つ
+    const size = img.naturalWidth > INSERT_WIDTH ? ` =${INSERT_WIDTH}x` : "";
+    surround(`![${name.replace(/\.[^.]*$/, "")}](${name}${size})`, "", "", true);
   }
 
   imageInput.addEventListener("change", () => {
@@ -284,9 +349,9 @@
   document.getElementById("add-sample").addEventListener("click", () => addSample().querySelector("textarea").focus());
 
   form.addEventListener("click", (e) => {
-    const image = e.target.closest("[data-image]")?.dataset.image;
-    if (e.target.matches("[data-insert-image]")) insertImage(image);
-    if (e.target.matches("[data-cancel-image]")) { cancelImage(image); syncImageInput(); }
+    const figure = e.target.closest("[data-image]");
+    if (e.target.matches("[data-insert-image]")) insertImage(figure);
+    if (e.target.matches("[data-cancel-image]")) { cancelImage(figure.dataset.image); syncImageInput(); }
     if (e.target.matches("[data-cancel-sample]")) { e.target.closest(".sample-card").remove(); onEdit(0); }
   });
 

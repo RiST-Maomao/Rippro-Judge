@@ -3,6 +3,7 @@
 標準の Markdown に加えて、次の書き方ができる。
 - 「:::details タイトル」から「:::」まで … クリックで開く折りたたみ
 - 言語名を付けないコードブロックの中の $数式$ … 枠の中に数式を描画する（入力形式を書くため）
+- ![説明](図1.png =400x) … 幅を px で指定した画像
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import re
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block import StateBlock
+from markdown_it.rules_inline import StateInline
 from markupsafe import Markup, escape
 
 # 問題文の項目（Problem の列名 → 問題ページの見出し）。この順に表示する。
@@ -25,6 +27,7 @@ _ABSOLUTE_URL = re.compile(r"^([a-z][a-z0-9+.-]*:|/|#)", re.I)
 _MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+?\$", re.S)
 _PLACEHOLDER = re.compile(r"MATHPLACEHOLDER(\d+)END")
 _DETAILS_OPEN = re.compile(r":::\s*details(?:\s+(.*))?")
+_SIZED_IMAGE = re.compile(r"!\[([^\[\]]*)\]\(([^\s()]+) +=(\d{1,4})x\)")  # problem_form.js の IMAGE_SYNTAX と揃える
 
 
 def _render_image(self, tokens, idx, options, env):
@@ -86,8 +89,23 @@ def _details_rule(state: StateBlock, start_line: int, end_line: int, silent: boo
     return True
 
 
+def _sized_image_rule(state: StateInline, silent: bool) -> bool:
+    """![説明](図1.png =400x) を、幅を指定した画像にする。"""
+    m = _SIZED_IMAGE.match(state.src, state.pos, state.posMax)
+    if m is None or not state.md.validateLink(m[2]):
+        return False
+    if not silent:
+        token = state.push("image", "img", 0)
+        token.attrs = {"src": state.md.normalizeLink(m[2]), "alt": "", "width": m[3]}
+        token.content, token.children = m[1], []
+        state.md.inline.parse(m[1], state.md, state.env, token.children)
+    state.pos = m.end()
+    return True
+
+
 _md.add_render_rule("image", _render_image)
 _md.add_render_rule("fence", _render_fence)
+_md.inline.ruler.before("image", "sized_image", _sized_image_rule)
 _md.block.ruler.before(
     "fence", "details", _details_rule, {"alt": ["paragraph", "reference", "blockquote", "list"]}
 )

@@ -163,6 +163,7 @@ int main(int argc, char* argv[]) {
         <li>「問題文」「制約」「入力」「出力」の見出しは自動で付きます。空の欄は表示されません。</li>
         <li>数式は <code>$...$</code>（行内）と <code>$$...$$</code>（中央）。<code>```</code> で囲んだ枠の中でも使えます。</li>
         <li>小見出しは <code>### 部分点</code>、箇条書きは <code>- 項目</code>、表は <code>| a | b |</code> のように書けます。</li>
+        <li>画像の大きさは、プレビューの画像の右端をドラッグするか、<code>![説明](図1.png =400x)</code> の数字（幅、px）を書いて変えられます。</li>
         <li>折りたたみは、<code>:::details 部分列とは</code> の行と <code>:::</code> の行で説明を挟みます。</li>
         <li>入力例・出力例はここに書かず、下の「サンプル」に登録してください（コードテストとジャッジでも使われます）。</li>
       </ul>
@@ -174,7 +175,10 @@ int main(int argc, char* argv[]) {
     <label>画像ファイル（PNG / JPEG / GIF / WebP、1 枚 2MB まで、複数可）
       <input type="file" name="images" accept="image/png,image/jpeg,image/gif,image/webp" multiple>
     </label>
-    <p class="muted small">本文の欄に画像を貼り付け（Ctrl+V）・ドラッグしても追加できます。</p>
+    <p class="muted small">
+      本文の欄に画像を貼り付け（Ctrl+V）・ドラッグしても追加できます。
+      大きさは、プレビューの画像の右端をドラッグするか、本文の <code>=400x</code> の数字（幅、px）を直して変えられます。
+    </p>
     <div class="asset-grid" id="image-list">
       {% for a in assets %}
       <figure class="asset" data-image="{{ a.name }}">

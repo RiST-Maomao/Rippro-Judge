@@ -217,6 +217,12 @@ html:has(#problem-form) { scroll-padding: 104px 0 90px; } /* 入力中の行が�
 [data-view=both] .preview-pane { position: sticky; top: 48px; max-height: calc(100vh - 48px - 80px); overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
 [data-view=both] .preview-pane .problem { border: 0; }
 #preview-status:empty { display: none; }
+.resizable { position: relative; display: block; width: fit-content; max-width: 100%; margin: .75rem auto; }
+#preview .resizable img { margin: 0; }
+.resize-handle { position: absolute; inset: 0 0 0 auto; width: 14px; background: linear-gradient(#fff, #fff) center / 2px 32px no-repeat var(--primary); opacity: 0; cursor: ew-resize; touch-action: none; }
+.resizable:hover .resize-handle, .resizable[data-width] .resize-handle { opacity: .85; }
+@media (hover: none) { .resize-handle { opacity: .85; } }
+.resizable[data-width]::after { content: attr(data-width); position: absolute; top: 8px; right: 22px; padding: .1em .6em; border-radius: 4px; background: rgb(0 0 0 / .75); color: #fff; font-size: .85rem; }
 @media (max-width: 1100px) { #view-switch [value=both] { display: none; } }
 .settings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 20px; margin-bottom: 14px; }
 .settings-grid .wide { grid-column: span 2; }

@@ -510,7 +510,7 @@ def test_preview_is_same_as_problem_page(admin):
     cid = new_contest(admin, "見た目のコンテスト")
     fields = {
         "label": "A", "title": "見た目", "points": "300", "time_limit_ms": "2500", "memory_limit_mb": "512",
-        "judge_mode": "float", "float_tolerance": "1e-6", "statement": "$N$ と ![図](fig.png)", "constraints": "- $N$",
+        "judge_mode": "float", "float_tolerance": "1e-6", "statement": "$N$ と ![図](fig.png =300x)", "constraints": "- $N$",
     }
     sample = {"input": "1", "output": "2", "note": "**説明**"}
     pid = new_problem(admin, cid, **fields, **{f"sample-new1-{k}": v for k, v in sample.items()})
@@ -520,7 +520,7 @@ def test_preview_is_same_as_problem_page(admin):
     page = admin.get(f"/problems/{pid}").text
     assert preview in page and page.count("<h1") == 1
     for text in (
-        "<h1>A - 見た目</h1>", "配点: 300 点", "相対誤差が 1e-06 以下なら正解",
+        "<h1>A - 見た目</h1>", "配点: 300 点", "相対誤差が 1e-06 以下なら正解", 'width="300"',
         "実行時間制限: <strong>2.5 sec</strong> / メモリ制限: 512 MiB",  # いつもと違う実行時間制限だけ太字
     ):
         assert text in preview, text
