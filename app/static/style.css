@@ -30,10 +30,15 @@ code { background: #eef0f3; padding: 0 .3em; border-radius: 4px; }
 .topbar-inner { display: flex; align-items: center; gap: 24px; min-height: 56px; flex-wrap: wrap; }
 .brand { font-weight: 700; font-size: 1.1rem; color: var(--text); text-decoration: none; }
 .nav { display: flex; gap: 16px; flex: 1; flex-wrap: wrap; }
-.nav a { color: var(--text); text-decoration: none; }
+.nav a { color: var(--text); text-decoration: none; white-space: nowrap; }
 .nav a:hover { color: var(--primary); }
 .nav-admin { color: var(--primary) !important; font-weight: 600; }
 .account { display: flex; align-items: center; gap: 12px; }
+@media (max-width: 800px) { /* 1 行に入らないので、メニューを 2 行目に置く */
+  .topbar-inner { gap: 4px 16px; padding-top: 8px; padding-bottom: 8px; }
+  .account { margin-left: auto; }
+  .nav { order: 1; flex-basis: 100%; gap: 2px 16px; }
+}
 .team-name { font-weight: 600; }
 .footer { color: var(--muted); font-size: .85rem; padding-bottom: 24px; }
 
@@ -103,6 +108,11 @@ td.label, span.label { font-weight: 700; }
 tr.solved td { background: #f3fbf5; }
 .scroll-x { overflow-x: auto; }
 .scroll-x a { white-space: nowrap; }
+@media (max-width: 600px) { /* 入らない表は、ページではなく表の中を横にスクロールする */
+  .table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; }
+  .table.kv { min-width: 0; }
+  .table a, .table th { white-space: nowrap; }
+}
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
 .meta { color: var(--muted); }
