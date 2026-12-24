@@ -1,5 +1,8 @@
 """画面の一連の流れのテスト（ジャッジ自体は呼ばず、結果を直接書き込む）。"""
+import io
+from base64 import b64decode
 from datetime import timedelta
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -782,3 +785,83 @@ def test_case_contents_from_text_or_file(admin):
     assert admin.get(f"/admin/problems/{other}/testcases/{case_id}").status_code == 404
     r = TestClient(app).get(f"{url}/testcases/{case_id}", follow_redirects=False)
     assert r.headers["location"] == "/admin/login"
+
+
+def test_copy_problem(admin):
+    """JSON の中身を作成画面から送ると（problem_form.js の fillProblem と同じ）、同じ問題ができる。"""
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+    source, target = new_contest(admin, "コピー元", visible=False), new_contest(admin, "コピー先", visible=False)
+    data = {
+        "label": "C", "title": "コピーする問題", "points": "350", "time_limit_ms": "3000", "memory_limit_mb": "512",
+        "statement": '"引用" と $\\sum$\n\n![図](図_1.png =400x)', "constraints": "- $1 \\leq N$",
+        "input_format": "```\n$N$\n```", "output_format": "答え", "judge_mode": "float", "float_tolerance": "1e-9",
+        "checker_source": "int main() {}", "solution_language": "cpp", "solution_source": "int main() { return 0; }",
+        **case(1, "sample1", "1\n", "0.5\n", kind="sample", note="$1$ の半分"), **case(2, "handmade_10", "", "3\n"),
+        **case(3, "handmade_2", "2\n"),
+    }
+    files = [("images", ("図_1.png", png, "image/png")), ("case-new4-input", ("x", b"\xff\xfe\n")), ("case-new4-output", ("y", b"1\n"))]
+    r = admin.post(f"/admin/contests/{source}/problems/new", data={**data, "case-new4-name": "binary"}, files=files)
+    pid = int(str(r.url).rsplit("/", 1)[1])
+
+    r = admin.get(f"/admin/problems/{pid}/problem.json")
+    copied = r.json()
+    assert r.text.startswith('{\n "format": "rippro-judge-problem"') and "label" not in copied
+    assert (copied["title"], copied["points"], copied["float_tolerance"]) == ("コピーする問題", 350, 1e-9)
+    assert copied["statement"] == data["statement"] and copied["solution_source"] == data["solution_source"]
+    assert [(c["name"], c["is_sample"], c["input"], c["output"], c["note"]) for c in copied["testcases"]] == [
+        ("binary", False, {"base64": "//4K"}, "1\n", ""), ("handmade_2", False, "2\n", "", ""),
+        ("handmade_10", False, "", "3\n", ""), ("sample1", True, "1\n", "0.5\n", "$1$ の半分"),
+    ]
+
+    images, testcases = copied.pop("images"), copied.pop("testcases")
+    data = {"label": "A", **{key: str(value) for key, value in copied.items() if key != "format"}}
+    files = [("images", (i["name"], b64decode(i["base64"]), i["type"])) for i in images]
+    for n, c in enumerate(testcases):
+        prefix = f"{'sample' if c['is_sample'] else 'case'}-new{n}"
+        data |= {f"{prefix}-name": c["name"], f"{prefix}-note": c["note"]}
+        for kind in ("input", "output"):
+            if isinstance(c[kind], str):
+                data[f"{prefix}-{kind}"] = c[kind]
+            else:
+                files.append((f"{prefix}-{kind}", ("x", b64decode(c[kind]["base64"]))))
+    r = admin.post(f"/admin/contests/{target}/problems/new", data=data, files=files)
+    new_pid = int(str(r.url).rsplit("/", 1)[1])
+    assert new_pid != pid
+    assert admin.get(f"/admin/problems/{new_pid}/problem.json").text == admin.get(f"/admin/problems/{pid}/problem.json").text
+
+
+def test_copy_old_statement_by_field(admin):
+    """1 つの欄に書かれた以前の問題文は、編集画面と同じように、欄ごとに分けてコピーする。"""
+    cid = new_contest(admin, "以前の問題文のコピー")
+    pid = new_problem(admin, cid, "A", statement="和を求めよ。\n\n## 制約\n\n- $N \\leq 5$\n\n## 入力\n\n$N$")
+    copied = admin.get(f"/admin/problems/{pid}/problem.json").json()
+    assert copied["statement"] == "和を求めよ。" and copied["constraints"] == "- $N \\leq 5$" and copied["input_format"] == "$N$"
+
+
+def test_download_testcases(admin):
+    cid = new_contest(admin, "テストケースのダウンロード")
+    pid = new_problem(
+        admin, cid, "A", **case(1, "sample1", "1\n", "2\n", kind="sample"), **case(2, "手作り 1", "3\n", "4\n"),
+        **case(3, "../a:b", "5\n"),
+    )
+    empty = new_problem(admin, cid, "B")
+    r = admin.get(f"/admin/problems/{pid}/testcases.zip")
+    assert r.headers["content-type"] == "application/zip"
+    with ZipFile(io.BytesIO(r.content)) as archive:
+        assert archive.testzip() is None
+        assert {name: archive.read(name).decode() for name in archive.namelist()} == {
+            "in/sample1.txt": "1\n", "out/sample1.txt": "2\n", "in/手作り 1.txt": "3\n", "out/手作り 1.txt": "4\n",
+            "in/.._a_b.txt": "5\n",  # 出力は登録していない
+        }
+    assert ZipFile(io.BytesIO(admin.get(f"/admin/problems/{empty}/testcases.zip").content)).namelist() == []
+
+    cases = cases_of(pid)
+    url = f"/admin/problems/{pid}/testcases/{cases['手作り 1'].id}"
+    assert admin.get(f"{url}/input.txt").text == "3\n" and admin.get(f"{url}/output.txt").text == "4\n"
+    assert f'href="{url}/input.txt"' in admin.get(url).text  # カードを開いたときに読み込む欄
+    assert admin.get(f"{url}/note.txt").status_code == 404
+    assert admin.get(url.replace(f"/{pid}/", f"/{empty}/") + "/input.txt").status_code == 404
+
+    anyone = TestClient(app)
+    for path in ("problem.json", "testcases.zip", f"testcases/{cases['手作り 1'].id}/input.txt"):
+        assert "管理者ログイン" in anyone.get(f"/admin/problems/{pid}/{path}").text

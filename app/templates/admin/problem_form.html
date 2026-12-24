@@ -30,7 +30,19 @@
   <a href="/admin/contests/{{ contest.id }}">← {{ contest.name }} の管理に戻る</a>
   {% if not is_new %}<a href="/problems/{{ problem.id }}">参加者画面で確認 →</a>{% endif %}
 </div>
-<h1>{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}</h1>
+<div class="card-head">
+  <h1>{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}</h1>
+  <div class="actions-left">
+    {% if is_new %}
+    <button type="button" class="btn btn-small btn-ghost" id="paste-problem" title="この画面で Ctrl+V を押しても貼り付けられます">コピーした問題を貼り付け</button>
+    <label class="btn btn-small btn-ghost">JSON ファイルを開く<input type="file" id="open-problem" accept=".json" class="visually-hidden"></label>
+    {% else %}
+    {% set contents = "設定・問題文・画像・サンプル・テストケース・模範解答の全部が入ります。「問題の追加」の画面で" %}
+    <button type="button" class="btn btn-small btn-ghost" data-copy-url="/admin/problems/{{ problem.id }}/problem.json" data-saved-only title="{{ contents }}貼り付けられます">問題をコピー</button>
+    <a class="btn btn-small btn-ghost" href="/admin/problems/{{ problem.id }}/problem.json" download="{{ problem.title }}.json" data-saved-only title="{{ contents }}開けます">JSON をダウンロード</a>
+    {% endif %}
+  </div>
+</div>
 {% set save_label = "作成" if is_new else "保存" %}
 
 <div id="problem-editor" data-view="both">
@@ -188,7 +200,10 @@ int main(int argc, char* argv[]) {
   </section>
 
   <section class="card" id="testcases">
-    <h2>テストケース</h2>
+    <div class="card-head">
+      <h2>テストケース</h2>
+      {% if cases or samples %}<a class="btn btn-small btn-ghost" href="/admin/problems/{{ problem.id }}/testcases.zip" download="{{ problem.title }}_testcases.zip" data-saved-only title="サンプルとテストケースの入力と出力を、in と out のフォルダに分けた zip にします">すべてダウンロード（zip）</a>{% endif %}
+    </div>
     <p class="muted small">中身は参加者には見えません（テスト名は提出結果に出ます）。サンプルもジャッジで実行されるので、ここに同じものを入れる必要はありません。</p>
     <p class="flash flash-info" data-mode="special">特別ジャッジでは出力ファイルは不要です（サンプルには必要です）。すでにある出力は、消えずに残りますが使用されません。</p>
     {% if cases %}

@@ -272,9 +272,11 @@ html:has(#problem-form) { scroll-padding: 104px 0 90px; } /* 入力中の行が�
 .form label.case-name { flex-direction: row; align-items: center; gap: .2rem; font-weight: normal; color: var(--muted); }
 .case-name input { width: 11em; padding: .25em .5em; font-weight: 600; color: var(--text); }
 .row-actions { display: inline-flex; gap: .8rem; margin-left: auto; }
+.row-actions [data-copy-url] { min-width: 7.5em; text-align: left; } /* 「コピーしました」に変わっても、表の幅が動かないように */
 [data-toggle-case]::before { content: "▸ "; }
 [data-toggle-case][aria-expanded=true]::before { content: "▾ "; }
 .case-field { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+.case-field .field-head a { margin-left: auto; }
 .form .field-head label.link { position: relative; color: var(--primary); font-weight: normal; font-size: .85rem; cursor: pointer; }
 .case-field p { margin: 0 0 .3rem; }
 .case-field pre { margin: 0; max-height: 200px; overflow: auto; background: #f6f8fa; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
@@ -286,7 +288,8 @@ html:has(#problem-form) { scroll-padding: 104px 0 90px; } /* 入力中の行が�
 #delete-all-cases { justify-content: flex-end; margin-bottom: .4rem; padding-right: 1rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 label:has(> .visually-hidden:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
-.form label.btn { display: inline-block; font-weight: normal; font-size: .85rem; position: relative; }
+label.btn { position: relative; }
+.form label.btn { display: inline-block; font-weight: normal; font-size: .85rem; }
 .save-bar { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line); }
 .save-bar .btn:disabled { opacity: .6; cursor: progress; }
 #save-status { flex: 1; }

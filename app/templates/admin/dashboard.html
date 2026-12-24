@@ -63,7 +63,7 @@
         <td class="num">{{ p.time_limit_ms }} ms</td>
         <td class="num">{% set n = case_counts.get(p.id, 0) %}{% if n %}{{ n }}{% else %}<span class="danger">0（未登録）</span>{% endif %}</td>
         <td><a class="plain" href="/admin/problems/{{ p.id }}#solution" title="模範解答とACチェックの結果を見る">{{ check_badge(p) }}</a></td>
-        <td><a href="/admin/problems/{{ p.id }}">編集・テストケース</a></td>
+        <td><span class="row-actions"><a href="/admin/problems/{{ p.id }}">編集・テストケース</a><button type="button" class="link" data-copy-url="/admin/problems/{{ p.id }}/problem.json">コピー</button></span></td>
       </tr>
     {% endfor %}
     </tbody>
@@ -72,6 +72,7 @@
   {% else %}
   <p class="muted">問題がまだありません。</p>
   {% endif %}
+  <p class="muted small">「コピー」した問題は、「問題を追加」の画面に貼り付けられます（別のコンテストや、別のサーバーの RiPPro Judge でも）。</p>
 </section>
 
 <section class="card">
@@ -82,4 +83,7 @@
     <button class="btn btn-small btn-ghost danger" type="submit">削除する</button>
   </form>
 </section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_url("common.js") }}"></script>
 {% endblock %}

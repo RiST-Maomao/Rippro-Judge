@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, defer
 from starlette.datastructures import FormData
@@ -15,6 +15,7 @@ from ..assets import detect_image_type, sanitize_asset_name
 from ..auth import hash_password, is_admin, verify_admin_password
 from ..contest import count_problems, list_contests, list_problems, list_samples
 from ..db import get_db
+from ..export import problem_json, testcases_zip
 from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, JudgeSpec, rejected_samples
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
@@ -581,14 +582,19 @@ def _get_problem(db: Session, problem_id: int) -> Problem:
     return problem
 
 
+def _split_statement(problem: Problem) -> dict[str, str] | None:
+    """欄が 1 つだった頃の問題文を、見出しをもとに欄ごとに分ける。分けなくてよければ None。"""
+    if any(getattr(problem, key) for key in STATEMENT_SECTIONS if key != "statement"):
+        return None
+    return split_sections(problem.statement)
+
+
 @router.get("/problems/{problem_id}")
 def edit_problem_form(problem_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
     problem = _get_problem(db, problem_id)
-    sections = {key: getattr(problem, key) for key in STATEMENT_SECTIONS}
-    # 欄が 1 つだった頃の問題文は、見出しをもとに分けて表示する（保存するまで DB は変わらない）
-    split = None if any(sections[k] for k in sections if k != "statement") else split_sections(problem.statement)
+    split = _split_statement(problem)  # 分けて表示する（保存するまで DB は変わらない）
     # テストケースと画像は大きいことがあるので、一覧には中身を読み込まない
     cases = db.execute(select(
         Testcase.id, Testcase.name,
@@ -600,7 +606,8 @@ def edit_problem_form(problem_id: int, request: Request, db: Session = Depends(g
     ).all()
     return render(
         request, db, "admin/problem_form.html", contest=problem.contest, problem=problem, is_new=False,
-        sections=split or sections, was_split=split is not None, assets=assets,
+        sections=split or {key: getattr(problem, key) for key in STATEMENT_SECTIONS},
+        was_split=split is not None, assets=assets,
         cases=sorted(cases, key=lambda c: natural_key(c.name)), samples=list_samples(db, problem_id),
         max_image_bytes=MAX_ASSET_BYTES,
     )
@@ -680,15 +687,59 @@ def delete_problem(problem_id: int, request: Request, db: Session = Depends(get_
     return redirect(f"/admin/contests/{contest_id}")
 
 
+# ---------- 登録済みのケースの中身と、問題のコピー ----------
+
+_NO_STORE = {"Cache-Control": "no-store"}  # テストケースや模範解答を、ブラウザのキャッシュに残さない
+
+
+def _get_case(db: Session, problem_id: int, case_id: int) -> Testcase:
+    case = db.get(Testcase, case_id)
+    if case is None or case.problem_id != problem_id:
+        raise HTTPException(404)
+    return case
+
+
 @router.get("/problems/{problem_id}/testcases/{case_id}")
 def testcase_fields(problem_id: int, case_id: int, request: Request, db: Session = Depends(get_db)):
     """登録済みのテストケースの、入力と出力の欄（作問画面が、カードを開いたときに読み込む）。"""
     if r := _guard(request):
         return r
-    case = db.get(Testcase, case_id)
-    if case is None or case.problem_id != problem_id:
-        raise HTTPException(404)
+    case = _get_case(db, problem_id, case_id)
     return HTMLResponse(templates.env.get_template("admin/_case.html").module.case_fields("case", case.id, case))
+
+
+@router.get("/problems/{problem_id}/testcases/{case_id}/{kind}.txt")
+def testcase_file(problem_id: int, case_id: int, kind: str, request: Request, db: Session = Depends(get_db)):
+    """ケースの入力か出力のダウンロード（作問画面には、大きいと先頭しか出ない）。"""
+    if r := _guard(request):
+        return r
+    case = _get_case(db, problem_id, case_id)
+    if kind not in ("input", "output"):
+        raise HTTPException(404)
+    data = case.input_data if kind == "input" else case.output_data
+    return Response(data, media_type="text/plain; charset=utf-8", headers=_NO_STORE)
+
+
+@router.get("/problems/{problem_id}/testcases.zip")
+def testcases_file(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    """サンプルとテストケースを、まとめてダウンロードする。"""
+    if r := _guard(request):
+        return r
+    return StreamingResponse(
+        testcases_zip(_get_problem(db, problem_id).id), media_type="application/zip", headers=_NO_STORE,
+    )
+
+
+@router.get("/problems/{problem_id}/problem.json")
+def problem_file(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    """問題のコピー。テストケースや画像も含めた全部を、作成画面に貼り付けられる JSON にする。"""
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    # 問題記号は、貼り付ける先のコンテストで決まるので入れない
+    values = {name: getattr(problem, name) for name in (*_TEXT_FIELDS, *_NUMBER_FIELDS) if name != "label"}
+    values |= _split_statement(problem) or {}
+    return StreamingResponse(problem_json(problem_id, values), media_type="application/json", headers=_NO_STORE)
 
 
 # ---------- チーム（コンテストごと）・アカウント（共通） ----------

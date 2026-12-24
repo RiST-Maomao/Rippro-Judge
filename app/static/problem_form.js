@@ -1,4 +1,5 @@
-// 問題の作成・編集画面: 表示の切り替え、プレビュー、本文の入力補助、画像・サンプル・テストケースの追加、保存、AC チェック
+// 問題の作成・編集画面: 表示の切り替え、プレビュー、本文の入力補助、画像・サンプル・テストケースの追加、
+// コピーした問題の貼り付け、保存、AC チェック
 (function () {
   const form = document.getElementById("problem-form");
   if (!form) return;
@@ -300,7 +301,7 @@
     onEdit(0);
   }
 
-  async function addImages(files, { insert = false, keepBoth = false } = {}) {
+  async function addImages(files, { insert = false, keepBoth = false, keepNames = false } = {}) {
     const errors = [];
     const added = [];
     for (const file of files) {
@@ -313,7 +314,7 @@
         continue;
       }
       // Markdown や URL で特別な意味を持つ文字を除く
-      let name = file.name.replace(/[\s()<>[\]\\"#?%]+/g, "_").replace(/^\.+/, "");
+      let name = keepNames ? file.name : file.name.replace(/[\s()<>[\]\\"#?%]+/g, "_").replace(/^\.+/, "");
       if (keepBoth) { // 貼り付けた画像は毎回 image.png になるので、番号を付けて区別する
         const [, base, ext] = name.match(/^(.*?)(\.[^.]*)?$/);
         for (let n = 2; newImages.has(name) || savedImages.has(name); n++) name = `${base}-${n}${ext ?? ""}`;
@@ -705,6 +706,86 @@
   }
   form.querySelectorAll("[name=judge_mode]").forEach((el) => el.addEventListener("change", updateJudgeMode));
   updateJudgeMode();
+
+  // ---------- 問題の貼り付け（「問題をコピー」で作った JSON を、作成画面の各欄に入れる。中身は app/export.py） ----------
+  const isProblem = (text) => /^\s*\{\s*"format":\s*"rippro-judge-problem"/.test(text);
+  const decodeBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+  function fillCase(card, { input = "", output = "", note = "" }) {
+    for (const [kind, content] of [["input", input], ["output", output]]) {
+      const field = card.querySelector(`[data-kind=${kind}]`);
+      if (typeof content === "string" && content.length <= MAX_TYPED_CHARS) field.querySelector("textarea").value = content;
+      else setFile(field, new File([content.base64 ? decodeBase64(content.base64) : content], PASTED_NAME));
+    }
+    if (card.matches(".sample-card")) card.querySelector("[name$='-note']").value = note;
+    describeCard(card);
+  }
+
+  async function fillProblem(text) {
+    let problem = null;
+    try {
+      problem = isProblem(text) && JSON.parse(text);
+    } catch { /* 途中で切れているなど */ }
+    if (!problem) {
+      showMessages([["error", "問題として読み込めませんでした。編集画面の「問題をコピー」か「JSON をダウンロード」で作ったものを使ってください。"]]);
+      return;
+    }
+    const hasInput = fields().some((el) => el.name !== "label" && isChanged(el));
+    if (hasInput && !confirm("入力した内容は、読み込む問題に置き換わります。よろしいですか？")) return;
+
+    const { images = [], testcases = [], ...values } = problem;
+    for (const [name, value] of Object.entries(values)) {
+      if (form.elements[name]) form.elements[name].value = value;
+    }
+    updateJudgeMode();
+    const messages = [];
+    const language = form.elements["solution_language"];
+    if (language.selectedIndex < 0) { // 選択肢に無い
+      const name = values.solution_language;
+      language.add(new Option(`${name}（このサーバーでは使えません）`, name, false, true));
+      messages.push(["warn", `模範解答の言語（${name}）は、このサーバーでは使えません。作成する前に、ほかの言語を選んでください。`]);
+    }
+
+    allCards().forEach((card) => card.remove());
+    for (const testcase of testcases) fillCase(addCard(testcase.is_sample ? "sample" : "case", testcase.name), testcase);
+    if (!caseLists.sample.list.childElementCount) addCard("sample");
+    [...newImages.keys()].forEach(cancelImage);
+    await addImages(images.map(({ name, type, base64 }) => new File([decodeBase64(base64)], name, { type })), { keepNames: true });
+
+    const samples = testcases.filter((testcase) => testcase.is_sample).length;
+    showMessages([["info", `「${values.title}」を読み込みました（サンプル ${samples} 件、テストケース ${testcases.length - samples} 件、画像 ${images.length} 枚）。`
+      + "まだ保存していません。問題記号などを確かめて、「作成」を押してください。"], ...messages]);
+  }
+
+  // 作成画面では、どの欄にカーソルがあっても（無くても）Ctrl+V で貼り付けられる
+  document.addEventListener("paste", (e) => {
+    const text = e.clipboardData.getData("text/plain");
+    if (!isProblem(text)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (isNew) fillProblem(text);
+    else showMessages([["info", "コピーした問題は、コンテストの管理画面の「問題を追加」で開く画面に貼り付けてください。"]]);
+  }, true);
+
+  if (isNew) {
+    document.getElementById("paste-problem").addEventListener("click", async () => {
+      const text = await navigator.clipboard?.readText().catch(() => null) ?? null; // 許可されていないと読み取れない
+      if (text !== null) fillProblem(text);
+      else showMessages([["info", "ブラウザがクリップボードの読み取りを許可していません。この画面で Ctrl+V を押すと貼り付けられます。"]]);
+    });
+    const opened = document.getElementById("open-problem");
+    opened.addEventListener("change", async () => {
+      await fillProblem(await opened.files[0].text());
+      opened.value = ""; // 同じファイルをもう一度選べるように
+    });
+  }
+
+  // コピーとダウンロードは、サーバーに保存してあるものを使う
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-saved-only]") && hasChanges()) {
+      showMessages([["warn", "保存していない変更は、コピーやダウンロードに入りません。"]]);
+    }
+  });
 
   // ---------- 保存 ----------
   const messagesEl = document.getElementById("messages");

@@ -3,11 +3,14 @@
    textarea と pre の開始タグの直後の改行は HTML で無視される（無いと、空行で始まる内容の 1 行目が消える） #}
 
 {# 入力か出力の欄。書く代わりにファイルを選べる（選んだファイルは、problem_form.js が .case-file に表示する） #}
-{% macro case_field(name, title, data) %}
+{% macro case_field(prefix, key, kind, title, case) %}
+{% set name = "%s-%s-%s"|format(prefix, key, kind) %}
+{% set data = case|attr(kind ~ "_data") if case else "".encode() %}
 {% set text = data|editable_text %}
-<div class="case-field" data-kind="{{ name.rsplit('-', 1)[1] }}">
+<div class="case-field" data-kind="{{ kind }}">
   <div class="field-head">
     <span class="field-label">{{ title }}</span>
+    {% if data %}<a class="plain small" href="/admin/problems/{{ case.problem_id }}/testcases/{{ case.id }}/{{ kind }}.txt" download="{{ case.name }}_{{ kind }}.txt">ダウンロード</a>{% endif %}
     <label class="link small">ファイルを選ぶ<input type="file" name="{{ name }}" class="visually-hidden" aria-label="{{ title }}のファイルを選ぶ"></label>
   </div>
   <div class="case-content">
@@ -30,8 +33,8 @@
 
 {% macro case_fields(prefix, key, case=none) %}
 <div class="grid2">
-  {{ case_field("%s-%s-input"|format(prefix, key), "入力", case.input_data if case else "".encode()) }}
-  {{ case_field("%s-%s-output"|format(prefix, key), "出力", case.output_data if case else "".encode()) }}
+  {{ case_field(prefix, key, "input", "入力", case) }}
+  {{ case_field(prefix, key, "output", "出力", case) }}
 </div>
 {% endmacro %}
 
