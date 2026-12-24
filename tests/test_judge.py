@@ -143,6 +143,51 @@ def test_special_judge_accepts_any_valid_answer():
     assert broken.status == "IE" and "運営" in broken.compile_message
 
 
+# testlib を使わない判定プログラム。和が入力と同じなら正解で、負の数があると異常終了する
+PLAIN_CHECKER = r'''
+#include <fstream>
+#include <iostream>
+int main(int argc, char* argv[]) {
+    std::ifstream in(argv[1]), out(argv[2]);
+    long long s, a, b;
+    in >> s;
+    if (!(out >> a >> b)) return 2;
+    if (a < 0) return 3;
+    std::cout << "sum is " << a + b;
+    return a + b == s ? 0 : 1;
+}
+'''
+
+
+def test_code_test_uses_special_judge():
+    """サンプルの一括テストも提出と同じ判定プログラムを使う。判定できなければ、提出と同じく IE にする。"""
+    from app.judge.checker import SPECIAL, JudgeSpec
+    from app.judge.codetest import run_tests
+
+    src = '#include <cstdio>\nint main(){ int s; if (scanf("%d", &s) != 1 || s == 0) return 1; puts(s < 0 ? "-1 0" : "1 9"); }'
+    ac, wa, crash, re = [("ac", b"10\n", b"5 5\n"), ("wa", b"11\n", b"5 6\n"), ("crash", b"-1\n", b"0 -1\n"), ("re", b"0\n", b"0 0\n")]
+    free = ("自由入力", b"10\n", None)
+    spec = JudgeSpec(SPECIAL, checker_source=PLAIN_CHECKER)
+    results = run_tests(CPP, src, 2000, 256, [ac, wa, crash, re, free], spec).results
+    assert [r.verdict for r in results] == ["AC", "WA", "IE", "RE", "OK"]
+    assert [run_with(src, [case], spec).status for case in (ac, wa, crash, re)] == ["AC", "WA", "IE", "RE"]
+    broken = JudgeSpec(SPECIAL, checker_source="int main( {")
+    results = run_tests(CPP, src, 2000, 256, [ac, re, free], broken).results
+    assert [r.verdict for r in results] == ["IE", "RE", "OK"] and results[0].output == "1 9\n"
+
+
+def test_rejected_samples():
+    from app.judge.checker import CheckerError, rejected_samples
+
+    good = ("sample1", b"10\n", b"5 5\n")
+    assert rejected_samples(PLAIN_CHECKER, []) == rejected_samples(PLAIN_CHECKER, [good]) == []
+    assert rejected_samples(PLAIN_CHECKER, [good, ("sample2", b"10\n", b"5 6\n")]) == [("sample2", "sum is 11")]
+    with pytest.raises(CheckerError, match="サンプル sample3 を判定できませんでした"):
+        rejected_samples(PLAIN_CHECKER, [("sample3", b"10\n", b"-1 11\n"), good])
+    with pytest.raises(CheckerError, match="コンパイルに失敗"):
+        rejected_samples("int main( {", [good])
+
+
 def run_with(src, cases, spec=None):
     from app.judge.checker import JudgeSpec
 

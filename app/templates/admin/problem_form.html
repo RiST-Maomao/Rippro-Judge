@@ -116,9 +116,9 @@ int main(int argc, char* argv[]) {
 {{ problem.checker_source }}</textarea>
         </label>
         <p class="muted small">
-          <code>checker 入力 提出者の出力 想定解の出力</code> の形で実行され、終了コード 0 なら AC、それ以外なら WA です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
+          <code>checker 入力 提出者の出力 想定解の出力</code> の形で実行され、終了コード 0 なら AC、1 か 2 なら WA、それ以外は IE（内部エラー）です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
           「想定解の出力」にはテストケースの出力ファイルが渡されます。答えが複数ある問題でも、想定解の出力ファイルには答えを 1 つ入れておいてください。
-          保存するとコンパイルできるか確認します。
+          保存すると、コンパイルできるかと、サンプルの出力が正解になるかを確認します。
         </p>
       </div>
     </fieldset>

@@ -475,3 +475,31 @@ def test_old_statement_is_split_into_fields(admin):
     with SessionLocal() as db:
         assert db.get(Problem, pid).statement == text  # 表示しただけでは変わらない
     assert admin.get(f"/problems/{pid}").text.count("<h2>制約</h2>") == 1
+
+
+def test_special_judge_checks_samples_on_save(admin, monkeypatch):
+    """特別ジャッジの問題を保存すると、サンプルの出力が判定プログラムで正解になるかを確かめる。"""
+    checked = []
+
+    def rejected_samples(source, samples):  # ジャッジは呼ばず、出力が 5 5 以外なら不正解とする
+        checked.append([name for name, _, _ in samples])
+        return [(name, "sum is 11") for name, _, output in samples if output != b"5 5\n"]
+
+    monkeypatch.setattr("app.routes.admin.rejected_samples", rejected_samples)
+    cid = new_contest(admin, "特別ジャッジの確認")
+    r = admin.post(f"/admin/contests/{cid}/problems/new", headers=JSON, data={
+        "label": "A", "title": "和", "judge_mode": "special", "checker_source": "int main(){}",
+        "sample-new1-input": "10", "sample-new1-output": "5 5", "sample-new2-input": "10", "sample-new2-output": "5 6",
+    }, files=[("testcases", ("01.in", b"1\n")), ("testcases", ("01.out", b"0 1\n"))])
+    assert checked == [["sample1", "sample2"]]  # サンプル以外のケースは調べない
+    warnings = [m for c, m in r.json()["messages"] if c == "warn"]
+    assert len(warnings) == 1 and "sample2" in warnings[0] and "sum is 11" in warnings[0]
+
+    # 直すと警告が消える。判定方法を変えたら調べない
+    url = r.json()["url"]
+    case_id = cases_of(int(url.rsplit("/", 1)[1]))["sample2"].id
+    r = admin.post(url, headers=JSON, data={f"sample-{case_id}-output": "5 5"})
+    assert {c for c, _ in r.json()["messages"]} == {"success"}
+    assert "サンプル 2 件の出力は、判定プログラムですべて正解になりました。" in r.json()["messages"][-1][1]
+    admin.post(url, headers=JSON, data={"judge_mode": "exact"})
+    assert len(checked) == 2

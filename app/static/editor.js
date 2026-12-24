@@ -173,7 +173,7 @@
 
   // ---------- コードテスト ----------
   const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const verdictTitles = { AC: "正解", WA: "不正解", RE: "実行時エラー", TLE: "実行時間超過", MLE: "メモリ超過", OK: "実行完了" };
+  const verdictTitles = { AC: "正解", WA: "不正解", RE: "実行時エラー", TLE: "実行時間超過", MLE: "メモリ超過", IE: "判定できませんでした", OK: "実行完了" };
   const busyButtons = form.querySelectorAll("[data-run-samples],[data-run-custom]");
 
   function verdictBadge(v) {
@@ -209,12 +209,15 @@
       return;
     }
     const results = data.results;
-    const judged = results.filter((r) => r.expected !== null);
+    const samples = results.filter((r) => r.expected !== null);
+    const unjudged = samples.filter((r) => r.verdict === "IE").length;
     let html = "";
-    if (judged.length) {
-      const ac = judged.filter((r) => r.verdict === "AC").length;
-      const all = ac === judged.length;
-      html += `<div class="test-summary">${verdictBadge(all ? "AC" : "WA")} サンプル ${ac} / ${judged.length} 件正解${all ? "！ 提出してみましょう。" : ""}</div>`;
+    if (unjudged) {
+      html += `<p class="flash flash-warn">判定プログラムのエラーで、サンプル ${samples.length} 件中 ${unjudged} 件は正解かどうかを判定できませんでした。運営に連絡してください。</p>`;
+    } else if (samples.length) {
+      const ac = samples.filter((r) => r.verdict === "AC").length;
+      const all = ac === samples.length;
+      html += `<div class="test-summary">${verdictBadge(all ? "AC" : "WA")} サンプル ${ac} / ${samples.length} 件正解${all ? "！ 提出してみましょう。" : ""}</div>`;
     }
     for (const r of results) {
       const isOpen = r.verdict !== "AC" ? "open" : "";

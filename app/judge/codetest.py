@@ -21,7 +21,7 @@ class TestCaseResult:
     input: str
     expected: str | None  # 自由入力のときは None
     output: str
-    verdict: str  # AC / WA / RE / TLE / MLE（自由入力で正常終了したら OK）
+    verdict: str  # AC / WA / RE / TLE / MLE / IE（判定できない）。自由入力で正常終了したら OK
     time_ms: int
     memory_kb: int
 
@@ -52,7 +52,7 @@ def run_tests(
         try:
             judge = Judge(spec)
         except CheckerError:
-            judge = None  # 判定できないケースは「判定なし」で出力だけ見せる
+            judge = None  # 判定できないケースは IE にして出力だけ見せる
     with Workspace() as ws:
         ws.write_source(lang.source_name, source)
         message = ""
@@ -65,13 +65,15 @@ def run_tests(
             res = execute(ws, lang, input_data, time_limit_ms, memory_limit_mb)
             if res.status != "OK":
                 verdict = res.status
-            elif expected is None or judge is None:
+            elif expected is None:
                 verdict = "OK"
+            elif judge is None:
+                verdict = "IE"
             else:
                 try:
                     verdict = "AC" if judge.accepts(ws, input_data, res.output, expected) else "WA"
                 except CheckerError:
-                    verdict = "OK"
+                    verdict = "IE"
             outcome.results.append(TestCaseResult(
                 name=name,
                 input=_text(input_data),

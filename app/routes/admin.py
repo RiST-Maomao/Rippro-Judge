@@ -14,7 +14,7 @@ from ..assets import detect_image_type, sanitize_asset_name
 from ..auth import hash_password, is_admin, verify_admin_password
 from ..contest import list_contests, list_problems, list_samples
 from ..db import get_db
-from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, JudgeSpec, compile_checker
+from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, JudgeSpec, rejected_samples
 from ..judge.scheduler import cpu_lock
 from ..judge.worker import natural_key, worker
 from ..models import (
@@ -367,20 +367,30 @@ def _save_problem(db: Session, problem: Problem, form: FormData) -> list[tuple[s
     return messages
 
 
-def _check_checker(problem: Problem) -> list[tuple[str, str]]:
-    """特別ジャッジの判定プログラムがコンパイルできるか確かめる。"""
+def _check_checker(db: Session, problem: Problem) -> list[tuple[str, str]]:
+    """特別ジャッジの判定プログラムがコンパイルでき、サンプルの出力を正解と判定するか確かめる。"""
     if problem.judge_mode != SPECIAL:
         return []
+    samples = [(c.name, c.input_data, c.output_data) for c in list_samples(db, problem.id)]
     with cpu_lock.low(timeout=120) as acquired:
         if not acquired:
-            return [("info", "ジャッジが混雑しているため判定プログラムのコンパイル確認を省略しました。")]
+            return [("info", "ジャッジが混雑しているため判定プログラムの確認を省略しました。")]
         try:
-            compile_checker(problem.checker_source)
+            rejected = rejected_samples(problem.checker_source, samples)
         except CheckerError as e:
             return [("error", str(e))]
         except RuntimeError as e:  # Windows などジャッジが動かない環境
             return [("info", f"判定プログラムを確認できませんでした: {e}")]
-    return [("success", "判定プログラムのコンパイルに成功しました。")]
+    messages = [("success", "判定プログラムのコンパイルに成功しました。")]
+    if samples and not rejected:
+        messages.append(("success", f"サンプル {len(samples)} 件の出力は、判定プログラムですべて正解になりました。"))
+    for name, message in rejected:
+        messages.append((
+            "warn",
+            f"サンプル {name} の出力が、判定プログラムで不正解になりました。"
+            f"出力か判定プログラムが間違っていないか確認してください。\n{message}".rstrip(),
+        ))
+    return messages
 
 
 def _form_result(request: Request, url: str, messages: list[tuple[str, str]], status_code: int = 200):
@@ -437,7 +447,7 @@ def create_problem(
     except ValueError as e:
         return _form_result(request, f"/admin/contests/{contest_id}/problems/new", [("error", str(e))], 400)
     messages.insert(0, ("success", f"問題 {problem.label} を作成しました。"))
-    messages += _check_checker(problem)
+    messages += _check_checker(db, problem)
     if not db.scalar(select(func.count()).select_from(Testcase).where(Testcase.problem_id == problem.id)):
         messages.append(("warn", "テストケースがまだありません。登録するまで提出を判定できません。"))
     return _form_result(request, f"/admin/problems/{problem.id}", messages)
@@ -489,7 +499,7 @@ def update_problem(
     except ValueError as e:
         return _form_result(request, url, [("error", str(e))], 400)
     messages.insert(0, ("success", "問題を保存しました。"))
-    messages += _check_checker(problem)
+    messages += _check_checker(db, problem)
     if JudgeSpec.of(problem) != judge_before and problem.submissions:
         messages.append((
             "info", "判定方法を変更しました。既存の提出に反映するには「この問題の全提出をリジャッジ」を押してください。",

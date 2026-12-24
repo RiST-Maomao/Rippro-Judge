@@ -166,6 +166,26 @@ def run_checker(ws, binary: Path, input_data: bytes, output: bytes, answer: byte
     raise CheckerError(f"判定プログラムが異常終了しました（終了コード {res.exit_code}, シグナル {res.signal}）。\n{message}")
 
 
+def rejected_samples(source: str, samples: list[tuple[str, bytes, bytes]]) -> list[tuple[str, str]]:
+    """サンプル (名前, 入力, 出力) のうち、出力が判定プログラムで不正解になるものの (名前, メッセージ) を返す。
+
+    サンプルの出力は正解のはずなので、不正解になるなら出力か判定プログラムのどちらかが間違っている。
+    """
+    from .sandbox import Workspace
+
+    binary = compile_checker(source)
+    rejected = []
+    with Workspace() as ws:
+        for name, input_data, output in samples:
+            try:
+                ok, message = run_checker(ws, binary, input_data, output, output)
+            except CheckerError as e:
+                raise CheckerError(f"サンプル {name} を判定できませんでした。{e}") from e
+            if not ok:
+                rejected.append((name, message))
+    return rejected
+
+
 class Judge:
     """1 回のジャッジ（またはコードテスト）の間、判定方法を保持する。"""
 
