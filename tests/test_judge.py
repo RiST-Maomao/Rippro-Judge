@@ -188,6 +188,83 @@ def test_rejected_samples():
         rejected_samples("int main( {", [good])
 
 
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    """ワーカーが使う DB を、このテスト専用の空の DB にする。"""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db import Base
+
+    engine = create_engine(f"sqlite:///{tmp_path}/worker.db")
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)
+    monkeypatch.setattr("app.judge.worker.SessionLocal", session)
+    with session() as db:
+        yield db
+
+
+def test_solution_check(db, monkeypatch):
+    """模範解答を全ケースで判定して、結果を問題に記録する。提出があれば提出を先に判定する。"""
+    from app.judge import worker
+    from app.models import AC, CE, IE, JUDGING, WA, WJ, Contest, Problem, Submission, Team, Testcase
+
+    contest = Contest(name="c")
+    problem = Problem(contest=contest, label="A", title="p", solution_source=AC_SRC, solution_status=WJ)
+    problem.testcases = [
+        Testcase(name="2", input_data=b"10 20\n", output_data=b"30\n"),
+        Testcase(name="10", input_data=b"3 4\n", output_data=b"7\n"),
+    ]
+    submission = Submission(problem=problem, team=Team(contest=contest, name="t", join_code="x"), language="cpp", source=AC_SRC)
+    db.add(submission)
+    db.commit()
+
+    def check(**changes):
+        for name, value in changes.items():
+            setattr(problem, name, value)
+        problem.solution_status = WJ
+        db.commit()
+        assert worker.run_next()
+        db.refresh(problem)
+        return problem.solution_status, problem.solution_result
+
+    assert worker.run_next()
+    db.refresh(submission)
+    db.refresh(problem)
+    assert (submission.status, problem.solution_status) == (AC, WJ)
+    status, result = check()
+    assert (status, result["total"]) == (AC, 2) and "failed" not in result
+    assert not worker.run_next()  # 待っているものは無い
+
+    status, result = check(solution_source='#include <cstdio>\nint main(){ puts("30"); }')
+    assert status == WA and result["failed"] == {
+        "name": "10", "number": 2, "input": "3 4\n", "output": "30\n", "expected": "7\n"}
+    status, result = check(solution_source="int main( {")
+    assert status == CE and "error" in result["message"] and "failed" not in result
+    assert check(solution_language="cobol")[0] == IE
+    # 判定プログラムの不具合は、参加者には見せないが、作問者には詳細を見せる
+    status, result = check(solution_language="cpp", solution_source=AC_SRC, judge_mode="special", checker_source="int main( {")
+    assert status == IE and "コンパイルに失敗" in result["message"]
+    status, result = check(checker_source="int main(){ return 9; }")
+    assert status == IE and "ケース 2" in result["message"]
+
+    # チェック中に問題が変わったら（保存すると JUDGING ではなくなる）、その結果は使わない
+    def save_while_judging(*args):
+        problem.solution_status = ""
+        db.commit()
+        return worker.JudgeOutcome(status=AC)
+
+    with monkeypatch.context() as m:
+        m.setattr(worker, "judge_source", save_while_judging)
+        assert check()[0] == ""
+    # 途中でサーバーが止まったら、起動したときにやり直す
+    problem.solution_status = JUDGING
+    db.commit()
+    worker.reset_stuck()
+    db.refresh(problem)
+    assert problem.solution_status == WJ
+
+
 def run_with(src, cases, spec=None):
     from app.judge.checker import JudgeSpec
 

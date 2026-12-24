@@ -1,4 +1,4 @@
-// 問題の作成・編集画面: プレビュー、本文の入力補助、画像とサンプルの追加、保存
+// 問題の作成・編集画面: 表示の切り替え、プレビュー、本文の入力補助、画像とサンプルの追加、保存、AC チェック
 (function () {
   const form = document.getElementById("problem-form");
   if (!form) return;
@@ -6,10 +6,11 @@
   const sendAll = "sendAll" in form.dataset;
 
   // ---------- 変更の検出 ----------
-  const fields = () => [...form.elements].filter((el) => el.name);
+  const fields = () => [...form.elements].filter((el) => el.name && el.type !== "submit");
   const isChanged = (el) => {
     if (el.type === "file") return el.files.length > 0;
     if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
+    if (el.type === "select-one") return !el.selectedOptions[0].defaultSelected;
     return el.value !== el.defaultValue;
   };
   const hasChanges = () => fields().some(isChanged);
@@ -24,6 +25,7 @@
   }
 
   // ---------- プレビュー（サーバーで問題ページと同じように描画する） ----------
+  const editor = document.getElementById("problem-editor"); // data-view が今の表示（editor / both / preview）
   const preview = document.getElementById("preview");
   const previewPane = preview.closest(".preview-pane");
   const previewStatus = document.getElementById("preview-status");
@@ -33,6 +35,7 @@
 
   function schedulePreview(delay) {
     clearTimeout(previewTimer);
+    if (editor.dataset.view === "editor") return; // 見えていない間は更新しない（表示するときに更新する）
     previewTimer = setTimeout(updatePreview, delay);
   }
 
@@ -40,7 +43,7 @@
     previewRequest?.abort();
     previewRequest = new AbortController();
     const data = new FormData(form);
-    for (const name of ["images", "testcases", "checker_source"]) data.delete(name);
+    for (const name of ["images", "testcases", "checker_source", "solution_source"]) data.delete(name);
     let html;
     try {
       const res = await fetch(form.dataset.previewUrl, { method: "POST", body: data, signal: previewRequest.signal });
@@ -75,15 +78,22 @@
     if (document.activeElement.matches("#problem-form textarea")) showInPreview(document.activeElement);
   }
 
-  // 入力中の欄に対応する場所が見えるように、プレビューをスクロールする
-  function showInPreview(field) {
+  // 入力欄に対応するプレビューの項目
+  function sectionOf(field) {
     const card = field.closest(".sample-card");
     const cards = [...form.querySelectorAll(".sample-card:not(:has([name=delete_case]:checked, [name=unmake_sample]:checked))")];
     const section = card ? `sample-${cards.indexOf(card) + 1}` : field.dataset.section;
-    const el = section && preview.querySelector(`[data-section="${section}"]`);
+    return section && preview.querySelector(`[data-section="${section}"]`);
+  }
+
+  // 入力中の欄に対応する場所が見えるように、並べて表示しているプレビューをスクロールする
+  function showInPreview(field) {
+    const el = sectionOf(field);
     if (!el) return;
-    // 欄の中のカーソルの位置から、項目のどのあたりを書いているかを見積もる（サンプルの説明は一番下にある）
-    const ratio = card ? Number(field.name.endsWith("-note")) : field.selectionStart / (field.value.length || 1);
+    // 欄の中のカーソルの位置から、項目のどのあたりを書いているかを見積もる
+    // （サンプルは上から入力・出力・説明の順に並んでいる）
+    const part = ["input", "output", "note"].indexOf(field.name.split("-")[2]);
+    const ratio = part >= 0 ? part / 2 : field.selectionStart / (field.value.length || 1);
     const pane = previewPane.getBoundingClientRect();
     const box = el.getBoundingClientRect();
     const y = box.top + box.height * ratio;
@@ -92,18 +102,46 @@
     }
   }
 
-  // 画面が狭いときは、編集とプレビューを切り替えて表示する
-  const editor = document.getElementById("problem-editor");
-  const tabs = [...editor.querySelectorAll("[data-show]")];
-  function showTab(name) {
-    editor.classList.toggle("show-preview", name === "preview");
-    tabs.forEach((tab) => tab.classList.toggle("btn-ghost", tab.dataset.show !== name));
+  // ---------- 表示の切り替え（編集・両方・プレビュー） ----------
+  const viewButtons = [...document.querySelectorAll("#view-switch button")];
+  const narrow = matchMedia("(max-width: 1100px)"); // 横に並べられないので、「両方」の代わりに編集だけを表示する
+  let chosenView = editor.dataset.view;
+  let lastField = null; // 最後に使っていた入力欄
+  let editorScroll = 0; // プレビューだけの表示に切り替えたときの、編集画面のスクロール位置
+
+  async function showView(name) {
+    chosenView = name;
+    const before = editor.dataset.view;
+    const after = name === "both" && narrow.matches ? "editor" : name;
+    // 切り替えても見ている場所がずれないよう、画面の上の方に見えている入力欄を覚えておく
+    const pane = form.getBoundingClientRect();
+    const seen = document.elementFromPoint(pane.left + 40, 120);
+    const top = seen?.getBoundingClientRect().top;
+    if (before !== "preview") editorScroll = scrollY;
+
+    editor.dataset.view = after;
+    viewButtons.forEach((button) => button.setAttribute("aria-pressed", button.value === after));
+    if (before === "preview") scrollTo(0, editorScroll);
+    else if (after !== "preview" && seen) scrollBy(0, seen.getBoundingClientRect().top - top);
+    if (after === "editor" || after === before) return;
+    await updatePreview();
+    if (after === "preview") (lastField && sectionOf(lastField) || editor).scrollIntoView();
   }
-  tabs.forEach((tab) => tab.addEventListener("click", () => showTab(tab.dataset.show)));
+
+  viewButtons.forEach((button) => button.addEventListener("click", () => {
+    showView(button.value);
+    localStorage.setItem("rippro-editor-view", button.value);
+  }));
+  narrow.addEventListener("change", () => showView(chosenView));
+  // プレビューだけを表示しているときに、編集画面の項目へのリンクを押した
+  editor.addEventListener("click", (e) => {
+    if (editor.dataset.view === "preview" && e.target.closest("a[href^='#']")) showView("both");
+  });
 
   // ---------- 本文の入力補助 ----------
   let target = form.elements["statement"]; // 最後に使っていた本文の欄
   form.addEventListener("focusin", (e) => {
+    lastField = e.target;
     if (e.target.matches("[data-markdown]")) target = e.target;
     if (e.target.matches("textarea")) showInPreview(e.target);
   });
@@ -273,8 +311,8 @@
 
   // ---------- 保存 ----------
   const messagesEl = document.getElementById("messages");
-  const submitButton = form.querySelector("[type=submit]");
-  const MESSAGES_KEY = "rippro-problem-messages"; // 保存後に開き直した画面で表示するメッセージ
+  const submitButtons = [...form.elements].filter((el) => el.type === "submit"); // 保存、保存してACチェック
+  const SAVED_KEY = "rippro-problem-saved"; // 保存後に開き直した画面で使う { messages, scroll }
 
   // 成功は保存ボタンの横に短く、それ以外（エラーや警告）はボタンの上に閉じるまで表示する
   function showMessages(messages) {
@@ -305,10 +343,10 @@
     return data;
   }
 
-  async function save() {
-    const res = await fetch(form.action, {
-      method: "POST", body: changedData(), headers: { Accept: "application/json" },
-    });
+  async function save(check) {
+    const body = changedData();
+    if (check) body.append("check", "1");
+    const res = await fetch(form.action, { method: "POST", body, headers: { Accept: "application/json" } });
     if (res.redirected) throw new Error("ログインが切れています。別のタブで管理者としてログインしてから、もう一度押してください。");
     const result = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(result.messages?.[0][1] ?? `保存できませんでした（${result.detail ?? res.status}）。`);
@@ -318,38 +356,44 @@
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (saving) return;
-    if (!sendAll && !hasChanges()) { showMessages([["info", "変更はありません。"]]); return; }
+    const check = e.submitter?.name === "check";
+    if (!sendAll && !check && !hasChanges()) { showMessages([["info", "変更はありません。"]]); return; }
     const cases = new Set([...form.querySelectorAll("[name=delete_case]:checked")].map((el) => el.value)).size;
     const images = form.querySelectorAll("[name=delete_image]:checked").length;
     const deleting = [cases && `テストケース ${cases} 件`, images && `画像 ${images} 件`].filter(Boolean).join("と");
     if (deleting && !confirm(`${deleting}を削除して保存します。よろしいですか？`)) return;
 
     saving = true;
-    submitButton.disabled = true;
+    submitButtons.forEach((button) => { button.disabled = true; });
     showMessages([]);
     statusEl.textContent = form.elements["judge_mode"].value === "special" ? "保存中…（判定プログラムの確認に少し時間がかかります）" : "保存中…";
     try {
-      const result = await save();
-      sessionStorage.setItem(MESSAGES_KEY, JSON.stringify(result.messages));
+      const result = await save(check);
+      sessionStorage.setItem(SAVED_KEY, JSON.stringify({ messages: result.messages, scroll: isNew ? 0 : scrollY }));
       if (isNew) location.replace(result.url); // 「戻る」で作成画面に戻って二重に作らないように
-      else location.reload(); // スクロール位置はブラウザが保つ
+      else location.reload();
     } catch (err) {
       saving = false;
-      submitButton.disabled = false;
+      submitButtons.forEach((button) => { button.disabled = false; });
       onEdit();
       showMessages([["error", err instanceof TypeError ? "通信に失敗しました。入力した内容は残っているので、もう一度押してください。" : err.message]]);
     }
   });
 
+  // AC チェックには模範解答が要る（空なら、ブラウザがその欄に移動して知らせる）
+  submitButtons.forEach((button) => button.addEventListener("click", () => {
+    form.elements["solution_source"].required = button.name === "check";
+  }));
+
   // 隠れている欄の値が不正だと、ブラウザは理由を表示できず、何も起きないように見える。見えるようにしておく
   form.addEventListener("invalid", (e) => {
-    showTab("editor");
+    if (editor.dataset.view === "preview") showView("both");
     const box = e.target.closest("[data-mode]");
     if (box) box.hidden = false;
   }, true);
 
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); form.requestSubmit(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); submitButtons[0].click(); }
   });
   // 書きかけのときに、1 行の欄の Enter で保存されないようにする
   form.addEventListener("keydown", (e) => {
@@ -357,10 +401,35 @@
   });
   window.addEventListener("beforeunload", (e) => { if (!saving && hasChanges()) e.preventDefault(); });
 
-  const messages = sessionStorage.getItem(MESSAGES_KEY);
-  if (messages) {
-    sessionStorage.removeItem(MESSAGES_KEY);
-    showMessages(JSON.parse(messages));
+  // ---------- AC チェック（サーバーで実行している間、結果が出るまで読み直す） ----------
+  async function waitForCheck(delay = 700) {
+    const current = document.getElementById("check-result");
+    if (!("pending" in current.dataset)) return;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    const res = await fetch(form.dataset.checkUrl).catch(() => null); // 通信に失敗したら、また後で読み直す
+    if (res?.redirected) return; // ログインが切れた
+    if (res?.ok) {
+      const template = document.createElement("template");
+      template.innerHTML = await res.text();
+      const next = template.content.getElementById("check-result");
+      document.getElementById("check-badge").replaceChildren(next.querySelector(".badge").cloneNode(true));
+      current.replaceWith(next);
+    }
+    waitForCheck(Math.min(delay * 1.5, 3000));
   }
-  schedulePreview(0);
+
+  const saved = JSON.parse(sessionStorage.getItem(SAVED_KEY));
+  sessionStorage.removeItem(SAVED_KEY);
+  if (saved) showMessages(saved.messages);
+  // 編集画面の項目へのリンク（#solution など）で開かれたら、その項目が見える表示にする
+  const linked = saved ? null : document.getElementById(location.hash.slice(1));
+  showView(linked && chosenView === "preview" ? "both" : chosenView);
+  linked?.scrollIntoView();
+  if (editor.dataset.view !== "editor") {
+    updatePreview().then(() => {
+      // 編集画面のスクロール位置はブラウザが保つが、プレビューだけの表示では、ここまで高さが無くて戻せない
+      if (saved && editor.dataset.view === "preview") scrollTo(0, saved.scroll);
+    });
+  }
+  waitForCheck();
 })();

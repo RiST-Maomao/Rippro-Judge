@@ -1,0 +1,25 @@
+{# 模範解答の AC チェックの結果。作問画面に埋め込み、チェック中は /admin/problems/{id}/check から読み直す #}
+{% from "_macros.html" import check_badge %}
+{% set status = problem.solution_status %}
+{% set result = problem.solution_result or {} %}
+<div id="check-result" {{ "data-pending" if status in PENDING_STATUSES }}>
+  <p>
+    {{ check_badge(problem) }}
+    {% if status == "AC" %}
+      {{ result.total }} 件すべて正解しました（最大 {{ result.time_ms }} ms・{{ result.memory_kb }} KB）。
+    {% elif status in PENDING_STATUSES %}
+      サンプルとテストケースを実行しています。このまま編集を続けられます。
+    {% elif result.failed %}
+      {{ result.total }} 件中 {{ result.failed.number }} 件目の「{{ result.failed.name }}」で正解になりませんでした（{{ result.time_ms }} ms・{{ result.memory_kb }} KB）。
+    {% endif %}
+  </p>
+  {% if status in ("CE", "IE") and result.message %}<pre class="compile-msg">{{ result.message }}</pre>{% endif %}
+  {% if result.failed %}
+  <div class="test-io three">
+    {% for title, key in [("入力", "input"), ("模範解答の出力", "output"), ("登録されている出力", "expected")] %}
+    <div><h4>{{ title }}</h4><pre>
+{{ result.failed[key] }}</pre></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

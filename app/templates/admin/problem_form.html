@@ -1,7 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import check_badge %}
 {% block title %}{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}{% endblock %}
 {% block head %}{% include "_katex.html" %}{% endblock %}
-{% block main_class %} wrap-wide{% endblock %}
 {% block flashes %}{% endblock %}{# メッセージは保存ボタンの上に出す #}
 
 {# 本文の各欄の記入例。「例を入れる」を押すとそのまま欄に入る #}
@@ -54,28 +54,36 @@
   {% if not is_new %}<a href="/problems/{{ problem.id }}">参加者画面で確認 →</a>{% endif %}
 </div>
 <h1>{{ "問題の追加" if is_new else "問題 " ~ problem.label ~ " の編集" }}</h1>
+{% set save_label = "作成" if is_new else "保存" %}
 
-<div class="problem-editor" id="problem-editor">
-<div class="editor-tabs">
-  <button type="button" class="btn btn-small" data-show="editor">編集</button>
-  <button type="button" class="btn btn-small btn-ghost" data-show="preview">プレビュー</button>
-</div>
-
-<div class="editor-pane">
-<form id="problem-form" class="form" method="post" enctype="multipart/form-data" autocomplete="off"
-  action="{{ '/admin/contests/%d/problems/new'|format(contest.id) if is_new else '/admin/problems/%d'|format(problem.id) }}"
-  data-preview-url="/admin/preview{{ '' if is_new else '?problem_id=%d'|format(problem.id) }}"
-  data-asset-base="/problems/{{ 'new' if is_new else problem.id }}/assets/"
-  data-max-image-bytes="{{ max_image_bytes }}"
-  {{ "data-new" if is_new }} {{ "data-send-all" if is_new or was_split }}>
+<div id="problem-editor" data-view="both">
+{# 前回選んだ表示にする。描画の後に切り替えるとちらつくので、ここで行う #}
+<script>document.currentScript.parentElement.dataset.view = localStorage.getItem("rippro-editor-view") || "both";</script>
+<div class="editor-bar">
   <nav class="subnav">
     <a href="#settings">設定</a>
     <a href="#statement-form">問題文</a>
     <a href="#assets">画像</a>
     <a href="#samples">サンプル</a>
     <a href="#testcases">テストケース</a>
+    <a href="#solution">模範解答</a>
   </nav>
+  <div class="segmented" id="view-switch" role="group" aria-label="表示の切り替え">
+    <button type="button" value="editor">編集</button>
+    <button type="button" value="both">両方</button>
+    <button type="button" value="preview">プレビュー</button>
+  </div>
+</div>
 
+<div class="editor-panes">
+<div class="editor-pane">
+<form id="problem-form" class="form" method="post" enctype="multipart/form-data" autocomplete="off"
+  action="{{ '/admin/contests/%d/problems/new'|format(contest.id) if is_new else '/admin/problems/%d'|format(problem.id) }}"
+  data-preview-url="/admin/preview{{ '' if is_new else '?problem_id=%d'|format(problem.id) }}"
+  data-asset-base="/problems/{{ 'new' if is_new else problem.id }}/assets/"
+  {% if not is_new %}data-check-url="/admin/problems/{{ problem.id }}/check"{% endif %}
+  data-max-image-bytes="{{ max_image_bytes }}"
+  {{ "data-new" if is_new }} {{ "data-send-all" if is_new or was_split }}>
   <section class="card" id="settings">
     <h2>設定</h2>
     <div class="settings-grid">
@@ -83,7 +91,7 @@
       <label class="wide">問題名<input name="title" value="{{ problem.title }}" maxlength="200" required></label>
       <label>点数<input type="number" name="points" value="{{ problem.points }}" min="0" required></label>
       <label>実行時間制限 (ms)<input type="number" name="time_limit_ms" value="{{ problem.time_limit_ms }}" min="100" max="20000" required></label>
-      <label>メモリ制限 (MB)<input type="number" name="memory_limit_mb" value="{{ problem.memory_limit_mb }}" min="16" max="1024" required></label>
+      <label>メモリ制限 (MiB)<input type="number" name="memory_limit_mb" value="{{ problem.memory_limit_mb }}" min="16" max="1024" required></label>
     </div>
     <fieldset class="judge-mode">
       <legend>判定方法</legend>
@@ -220,13 +228,22 @@ int main(int argc, char* argv[]) {
     {% endif %}
   </section>
 
-  <div class="save-bar">
-    <div id="messages" aria-live="polite">
-      {% for category, message in flashes %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}
-    </div>
-    <button class="btn" type="submit">{{ "作成" if is_new else "保存" }}</button>
-    <span id="save-status" class="muted small"></span>
-  </div>
+  <section class="card" id="solution">
+    <h2>模範解答</h2>
+    <p class="muted small">
+      「{{ save_label }}してACチェック」を押すと、このコードをサンプルとテストケースの全部で実行し、提出と同じように判定します。
+      全部正解すると「ACチェック済み」になり、ケース・制限・判定方法・模範解答のどれかを変えて保存すると外れます。参加者には見えません。
+    </p>
+    <label>言語
+      <select name="solution_language">
+        {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" {{ "selected" if lang.key == problem.solution_language }}>{{ lang.label }}</option>{% endfor %}
+        {% if problem.solution_language not in LANGUAGES %}<option value="{{ problem.solution_language }}" selected>{{ problem.solution_language }}（このサーバーでは使えません）</option>{% endif %}
+      </select>
+    </label>
+    <label>ソースコード<textarea name="solution_source" rows="14" class="code" spellcheck="false">
+{{ problem.solution_source }}</textarea></label>
+    {% include "admin/_check.html" %}
+  </section>
 </form>
 
 {% if not is_new %}
@@ -243,9 +260,20 @@ int main(int argc, char* argv[]) {
 </div>
 
 <aside class="preview-pane" aria-label="プレビュー">
-  <p class="preview-head"><strong>プレビュー</strong> <span id="preview-status" class="muted small"></span></p>
+  <p id="preview-status" class="muted small"></p>
   <div id="preview"></div>
 </aside>
+</div>
+
+<div class="save-bar">
+  <div id="messages" aria-live="polite">
+    {% for category, message in flashes %}<div class="flash flash-{{ category }}">{{ message }}</div>{% endfor %}
+  </div>
+  <button class="btn" type="submit" form="problem-form">{{ save_label }}</button>
+  <button class="btn btn-ghost" type="submit" form="problem-form" name="check" value="1">{{ save_label }}してACチェック</button>
+  {% if not is_new %}<a href="#solution" id="check-badge" aria-live="polite">{{ check_badge(problem) }}</a>{% endif %}
+  <span id="save-status" class="muted small"></span>
+</div>
 </div>
 
 <template id="sample-template">{{ sample_card("new__N__") }}</template>

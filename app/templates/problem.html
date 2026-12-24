@@ -6,15 +6,7 @@
   <a href="/contests/{{ contest.id }}/problems">← 問題一覧</a>
   {% if is_admin %}<a class="btn btn-small" href="/admin/problems/{{ problem.id }}">✎ 編集画面に戻る</a>{% endif %}
 </div>
-<h1><span class="label">{{ problem.label }}</span> {{ problem.title }}</h1>
-<p class="meta">
-  点数: <strong>{{ problem.points }}</strong> ·
-  実行時間制限: {{ "%.1f"|format(problem.time_limit_ms / 1000) }} 秒 ·
-  メモリ制限: {{ problem.memory_limit_mb }} MB
-  {% if problem.judge_mode == "float" %}· <span class="judge-note">絶対誤差または相対誤差が {{ '%g'|format(problem.float_tolerance) }} 以下なら正解</span>
-  {% elif problem.judge_mode == "special" %}· <span class="judge-note">答えが複数ある場合はどれを出力しても正解</span>{% endif %}
-</p>
-{% include "_statement.html" %}
+{% include "_problem.html" %}
 
 <section class="card">
   <h2>提出</h2>

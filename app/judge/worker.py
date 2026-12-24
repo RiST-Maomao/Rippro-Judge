@@ -15,9 +15,10 @@ from dataclasses import dataclass, field
 from sqlalchemy import select, update
 
 from ..db import SessionLocal
-from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Submission, SubmissionResult
+from ..models import AC, CE, IE, JUDGING, MLE, RE, TLE, WA, WJ, Problem, Submission, SubmissionResult
 from ..timeutil import utcnow
 from .checker import CheckerError, Judge, JudgeSpec
+from .codetest import display_text
 from .languages import LANGUAGES, Language
 from .sandbox import Workspace, compile_in, execute
 from .scheduler import cpu_lock
@@ -46,6 +47,9 @@ class JudgeOutcome:
     memory_kb: int | None = None
     compile_message: str = ""
     cases: list[CaseResult] = field(default_factory=list)
+    # 作問者にだけ見せる情報
+    output: bytes = b""  # AC 以外になったケースの出力
+    checker_error: str = ""  # 判定プログラムの不具合の詳細
 
 
 def judge_source(
@@ -64,9 +68,9 @@ def judge_source(
         return JudgeOutcome(status=IE, compile_message="テストケースが登録されていません。")
     try:
         judge = Judge(spec)
-    except CheckerError:
+    except CheckerError as e:
         log.exception("checker compile failed")
-        return JudgeOutcome(status=IE, compile_message=CHECKER_FAILURE_MESSAGE)
+        return JudgeOutcome(status=IE, compile_message=CHECKER_FAILURE_MESSAGE, checker_error=str(e))
     with Workspace() as ws:
         ws.write_source(lang.source_name, source)
         message = ""
@@ -81,9 +85,11 @@ def judge_source(
             if res.status == "OK":
                 try:
                     status = AC if judge.accepts(ws, input_data, res.output, expected) else WA
-                except CheckerError:
+                except CheckerError as e:
                     log.exception("checker failed on case %s", name)
-                    return JudgeOutcome(status=IE, compile_message=CHECKER_FAILURE_MESSAGE)
+                    return JudgeOutcome(
+                        status=IE, compile_message=CHECKER_FAILURE_MESSAGE, checker_error=f"ケース {name}: {e}",
+                    )
             else:
                 status = {"TLE": TLE, "MLE": MLE}.get(res.status, RE)
             outcome.cases.append(CaseResult(name, status, res.time_ms, res.memory_kb))
@@ -91,8 +97,30 @@ def judge_source(
             outcome.memory_kb = max(outcome.memory_kb or 0, res.memory_kb)
             if status != AC:
                 outcome.status = status
+                outcome.output = res.output
                 break
         return outcome
+
+
+def _judge_args(problem: Problem) -> tuple[int, int, list[tuple[str, bytes, bytes]], JudgeSpec]:
+    """judge_source に渡す、問題ごとの引数（制限・ケース・判定方法）。"""
+    cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
+    return (
+        problem.time_limit_ms, problem.memory_limit_mb,
+        [(c.name, c.input_data, c.output_data) for c in cases], JudgeSpec.of(problem),
+    )
+
+
+def _judge(language: str, source: str, args: tuple) -> JudgeOutcome:
+    lang = LANGUAGES.get(language)
+    if lang is None:
+        return JudgeOutcome(status=IE, compile_message=f"未対応の言語です: {language}")
+    try:
+        with cpu_lock.high():  # コードテスト・構文チェックより優先する
+            return judge_source(lang, source, *args)
+    except Exception as e:  # ジャッジ環境側の問題
+        log.exception("judge failed")
+        return JudgeOutcome(status=IE, compile_message=f"内部エラー: {e}")
 
 
 def judge_submission(submission_id: int) -> None:
@@ -100,22 +128,9 @@ def judge_submission(submission_id: int) -> None:
         sub = db.get(Submission, submission_id)
         if sub is None:
             return
-        problem = sub.problem
-        lang = LANGUAGES.get(sub.language)
-        cases = sorted(problem.testcases, key=lambda c: natural_key(c.name))
-        case_data = [(c.name, c.input_data, c.output_data) for c in cases]
-        source, tl, ml = sub.source, problem.time_limit_ms, problem.memory_limit_mb
-        spec = JudgeSpec.of(problem)
+        language, source, args = sub.language, sub.source, _judge_args(sub.problem)
 
-    if lang is None:
-        outcome = JudgeOutcome(status=IE, compile_message=f"未対応の言語です: {sub.language}")
-    else:
-        try:
-            with cpu_lock.high():  # コードテスト・構文チェックより優先する
-                outcome = judge_source(lang, source, tl, ml, case_data, spec)
-        except Exception as e:  # ジャッジ環境側の問題
-            log.exception("judge failed: submission %s", submission_id)
-            outcome = JudgeOutcome(status=IE, compile_message=f"内部エラー: {e}")
+    outcome = _judge(language, source, args)
 
     with SessionLocal() as db:
         sub = db.get(Submission, submission_id)
@@ -135,27 +150,79 @@ def judge_submission(submission_id: int) -> None:
     log.info("submission %s judged: %s", submission_id, outcome.status)
 
 
-def claim_next() -> int | None:
-    """WJ の提出を 1 件取り出して JUDGING にする。"""
+def check_solution(problem_id: int) -> None:
+    """AC チェック: 模範解答を、提出と同じように全ケース（サンプルを含む）で判定して結果を記録する。"""
     with SessionLocal() as db:
-        sid = db.scalars(
-            select(Submission.id).where(Submission.status == WJ).order_by(Submission.id).limit(1)
-        ).first()
-        if sid is None:
-            return None
-        res = db.execute(
-            update(Submission)
-            .where(Submission.id == sid, Submission.status == WJ)
-            .values(status=JUDGING)
+        problem = db.get(Problem, problem_id)
+        if problem is None:
+            return
+        language, source, args = problem.solution_language, problem.solution_source, _judge_args(problem)
+
+    outcome = _judge(language, source, args)
+    cases = args[2]
+    result = {
+        "total": len(cases),
+        "time_ms": outcome.time_ms,
+        "memory_kb": outcome.memory_kb,
+        "message": outcome.checker_error or outcome.compile_message,
+    }
+    if outcome.cases and outcome.status != AC:  # 最後に実行したケースで AC 以外になった
+        name, input_data, expected = cases[len(outcome.cases) - 1]
+        result["failed"] = {
+            "name": name,
+            "number": len(outcome.cases),
+            "input": display_text(input_data),
+            "output": display_text(outcome.output),
+            "expected": display_text(expected),
+        }
+    with SessionLocal() as db:
+        # チェック中に問題が変わったら JUDGING ではなくなっている。その結果は今の問題のものではないので捨てる
+        db.execute(
+            update(Problem)
+            .where(Problem.id == problem_id, Problem.solution_status == JUDGING)
+            .values(solution_status=outcome.status, solution_result=result)
         )
         db.commit()
-        return sid if res.rowcount == 1 else None
+    log.info("solution of problem %s checked: %s", problem_id, outcome.status)
+
+
+# ジャッジ待ちを WJ で表す列と、その処理。上から順に優先する（コンテスト中の提出を待たせない）
+_QUEUES = ((Submission, Submission.status, judge_submission), (Problem, Problem.solution_status, check_solution))
+
+
+def _claim(model, status) -> int | None:
+    """WJ のものを 1 件取り出して JUDGING にする。"""
+    with SessionLocal() as db:
+        item_id = db.scalars(select(model.id).where(status == WJ).order_by(model.id).limit(1)).first()
+        if item_id is None:
+            return None
+        res = db.execute(update(model).where(model.id == item_id, status == WJ).values({status: JUDGING}))
+        db.commit()
+        return item_id if res.rowcount == 1 else None
+
+
+def run_next() -> bool:
+    """待っているものを 1 件処理する。無ければ False。"""
+    for model, status, run in _QUEUES:
+        item_id = _claim(model, status)
+        if item_id is None:
+            continue
+        try:
+            run(item_id)
+        except Exception:
+            log.exception("failed to judge %s %s", model.__tablename__, item_id)
+            with SessionLocal() as db:
+                db.execute(update(model).where(model.id == item_id, status == JUDGING).values({status: IE}))
+                db.commit()
+        return True
+    return False
 
 
 def reset_stuck() -> None:
-    """前回の停止時にジャッジ途中だった提出を WJ に戻す。"""
+    """前回の停止時にジャッジ途中だったものを WJ に戻す。"""
     with SessionLocal() as db:
-        db.execute(update(Submission).where(Submission.status == JUDGING).values(status=WJ))
+        for model, status, _ in _QUEUES:
+            db.execute(update(model).where(status == JUDGING).values({status: WJ}))
         db.commit()
 
 
@@ -184,22 +251,14 @@ class JudgeWorker:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                sid = claim_next()
-            except Exception:
-                log.exception("failed to fetch submission")
+                found = run_next()
+            except Exception:  # DB に接続できないなど
+                log.exception("failed to fetch the next item")
                 self._stop.wait(3)
                 continue
-            if sid is None:
+            if not found:
                 self._wake.wait(2)
                 self._wake.clear()
-                continue
-            try:
-                judge_submission(sid)
-            except Exception:
-                log.exception("failed to judge submission %s", sid)
-                with SessionLocal() as db:
-                    db.execute(update(Submission).where(Submission.id == sid).values(status=IE))
-                    db.commit()
 
 
 worker = JudgeWorker()

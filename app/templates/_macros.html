@@ -1,3 +1,18 @@
 {% macro verdict(status) -%}
 <span class="verdict v-{{ status|lower }}" title="{{ {'AC':'正解','WA':'不正解','CE':'コンパイルエラー','RE':'実行時エラー','TLE':'実行時間超過','MLE':'メモリ超過','IE':'内部エラー','WJ':'ジャッジ待ち','JUDGING':'ジャッジ中'}.get(status, status) }}">{{ 'WJ' if status == 'JUDGING' else status }}</span>
 {%- endmacro %}
+
+{# 実行時間制限。いつもと違う値は、見落とさないように太字にする #}
+{% macro time_limit(problem) %}
+{%- set text = "%g sec"|format(problem.time_limit_ms / 1000) %}
+{%- if problem.time_limit_ms == DEFAULT_TIME_LIMIT_MS %}{{ text }}{% else %}<strong>{{ text }}</strong>{% endif %}
+{%- endmacro %}
+
+{# 模範解答による AC チェックの状態（管理者用） #}
+{% macro check_badge(problem) -%}
+{% set status = problem.solution_status %}
+{%- if status == "AC" %}<span class="badge badge-on">ACチェック済み</span>
+{%- elif status in PENDING_STATUSES %}<span class="badge">ACチェック中…</span>
+{%- elif status %}<span class="badge badge-ng">ACチェック失敗（{{ status }}）</span>
+{%- else %}<span class="badge">ACチェック未完了</span>{% endif %}
+{%- endmacro %}

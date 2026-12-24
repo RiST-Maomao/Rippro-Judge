@@ -12,7 +12,7 @@ from .auth import current_user, is_admin
 from .contest import PHASE_LABELS, contest_phase, team_of
 from .judge.checker import JUDGE_MODES
 from .judge.languages import LANGUAGES
-from .models import PENDING_STATUSES
+from .models import DEFAULT_TIME_LIMIT_MS, PENDING_STATUSES
 from .statement import STATEMENT_SECTIONS, render_statement
 from .timeutil import fmt_elapsed, fmt_jst, to_input_value, utcnow
 
@@ -22,6 +22,7 @@ templates.env.filters["elapsed"] = fmt_elapsed
 templates.env.filters["input_dt"] = to_input_value
 templates.env.filters["statement"] = render_statement
 templates.env.globals["PENDING_STATUSES"] = PENDING_STATUSES
+templates.env.globals["DEFAULT_TIME_LIMIT_MS"] = DEFAULT_TIME_LIMIT_MS
 templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
 templates.env.globals["phase_of"] = contest_phase
 templates.env.globals["LANGUAGES"] = LANGUAGES

@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.main import app
-from app.models import AC, CE, WA, Contest, Problem, Submission, Team, TeamMember, Testcase
+from app.models import AC, CE, JUDGING, WA, WJ, Contest, Problem, Submission, Team, TeamMember, Testcase
 from app.timeutil import to_input_value, utcnow
 
 
@@ -503,3 +503,136 @@ def test_special_judge_checks_samples_on_save(admin, monkeypatch):
     assert "サンプル 2 件の出力は、判定プログラムですべて正解になりました。" in r.json()["messages"][-1][1]
     admin.post(url, headers=JSON, data={"judge_mode": "exact"})
     assert len(checked) == 2
+
+
+def test_preview_is_same_as_problem_page(admin):
+    """プレビューは、題名・制限・配点も含めて実際の問題ページと同じ表示になる。"""
+    cid = new_contest(admin, "見た目のコンテスト")
+    fields = {
+        "label": "A", "title": "見た目", "points": "300", "time_limit_ms": "2500", "memory_limit_mb": "512",
+        "judge_mode": "float", "float_tolerance": "1e-6", "statement": "$N$ と ![図](fig.png)", "constraints": "- $N$",
+    }
+    sample = {"input": "1", "output": "2", "note": "**説明**"}
+    pid = new_problem(admin, cid, **fields, **{f"sample-new1-{k}": v for k, v in sample.items()})
+    case_id = cases_of(pid)["sample1"].id
+    preview = admin.post(f"/admin/preview?problem_id={pid}", data={
+        **fields, **{f"sample-{case_id}-{k}": v for k, v in sample.items()}}).text.strip()
+    page = admin.get(f"/problems/{pid}").text
+    assert preview in page and page.count("<h1") == 1
+    for text in (
+        "<h1>A - 見た目</h1>", "配点: 300 点", "相対誤差が 1e-06 以下なら正解",
+        "実行時間制限: <strong>2.5 sec</strong> / メモリ制限: 512 MiB",  # いつもと違う実行時間制限だけ太字
+    ):
+        assert text in preview, text
+    page = admin.get(f"/contests/{cid}/problems").text
+    assert "<strong>2.5 sec</strong>" in page and ">512 MiB</td>" in page
+
+    # いつもの実行時間制限は太字にしない。書きかけで数として読めない欄は、初期値で表示する
+    assert 'name="memory_limit_mb" value="256"' in admin.get(f"/admin/contests/{cid}/problems/new").text
+    preview = admin.post("/admin/preview", data={"label": "B", "title": "x", "points": "", "memory_limit_mb": "-"}).text
+    assert "実行時間制限: 2 sec / メモリ制限: 256 MiB" in preview and "配点: 100 点" in preview
+
+
+def check_status(pid) -> str:
+    with SessionLocal() as db:
+        return db.get(Problem, pid).solution_status
+
+
+def set_check(pid, status, **result):
+    """AC チェックが終わった状態にする。"""
+    with SessionLocal() as db:
+        problem = db.get(Problem, pid)
+        problem.solution_status, problem.solution_result = status, result
+        db.commit()
+
+
+def test_solution_check(admin):
+    """模範解答の AC チェックを保存と同時に始められ、判定に関わるものを変えると外れる。"""
+    cid = new_contest(admin, "ACチェックのコンテスト")
+    new_url = f"/admin/contests/{cid}/problems/new"
+    sample = {"sample-new1-input": "1", "sample-new1-output": "2", "sample-new1-note": "説明"}
+    solution = {"solution_language": "cpp", "solution_source": "int main(){} // SECRET"}
+    base = {"label": "A", "title": "模範解答", "check": "1"}
+    for extra, message in [
+        ({**sample}, "模範解答を入力してください"),
+        ({**solution}, "サンプルかテストケースを登録してください"),
+        ({**sample, **solution, "solution_language": "cobol"}, "このサーバーでは使えません"),
+        ({**sample, **solution, "solution_source": "x" * 70000}, "模範解答が大きすぎます"),
+    ]:
+        r = admin.post(new_url, headers=JSON, data={**base, **extra})
+        assert r.status_code == 400 and message in r.json()["messages"][0][1], message
+    r = admin.post(new_url, headers=JSON, data={**base, **sample, **solution})
+    url = r.json()["url"]
+    pid = int(url.rsplit("/", 1)[1])
+    assert check_status(pid) == WJ
+    for path in (url, f"{url}/check"):
+        assert "ACチェック中" in admin.get(path).text and "data-pending" in admin.get(path).text
+
+    # 結果の表示。模範解答は参加者には見えない
+    set_check(pid, WA, total=2, time_ms=3, memory_kb=4, message="", failed={
+        "name": "sample1", "number": 1, "input": "1\n", "output": "<b>", "expected": "2\n"})
+    text = admin.get(f"{url}/check").text
+    assert "ACチェック失敗（WA）" in text and "2 件中 1 件目の「sample1」" in text and "&lt;b&gt;" in text
+    set_check(pid, AC, total=2, time_ms=3, memory_kb=4, message="")
+    assert "2 件すべて正解しました" in admin.get(f"{url}/check").text
+    for path in (url, f"/admin/contests/{cid}"):
+        assert "ACチェック済み" in admin.get(path).text
+    judy = user_client("judy@example.com", "Judy")
+    assert "SECRET" in admin.get(url).text and "SECRET" not in judy.get(f"/problems/{pid}").text
+    assert judy.get(f"{url}/check", follow_redirects=False).headers["location"] == "/admin/login"
+
+    # 判定に関わらない変更や、同じ値の保存では外れない
+    case_id = cases_of(pid)["sample1"].id
+    admin.post(url, data={"title": "別の題名", "statement": "本文", "points": "200", "time_limit_ms": "2000",
+                          **solution, f"sample-{case_id}-note": "別の説明"})
+    assert check_status(pid) == AC
+    # 判定に関わる変更をすると外れて、そのことを知らせる
+    upload = [("testcases", ("01.in", b"1\n")), ("testcases", ("01.out", b"2\n"))]
+    for data, files in [
+        ({f"sample-{case_id}-output": "3"}, None), ({"sample-new1-output": "5"}, None), ({}, upload),
+        ({"unmake_sample": case_id}, None), ({"make_sample": case_id}, None), ({"delete_case": case_id}, None),
+        ({"time_limit_ms": "1000"}, None), ({"memory_limit_mb": "512"}, None), ({"judge_mode": "float"}, None),
+        ({"solution_source": "int main(){}"}, None), ({"solution_language": "c"}, None),
+    ]:
+        set_check(pid, AC)
+        r = admin.post(url, headers=JSON, data=data, files=files)
+        assert any("「ACチェック済み」を外しました" in m for _, m in r.json()["messages"]), data
+        assert check_status(pid) == "", data
+    # チェック中に変えたときは、終わるのを待たずに外す。もう一度頼むとやり直す
+    set_check(pid, JUDGING)
+    admin.post(url, data={"time_limit_ms": "3000"})
+    assert check_status(pid) == ""
+    admin.post(url, data={"check": "1"})
+    assert check_status(pid) == WJ
+
+
+def test_confirm_before_publishing_unchecked_problems(admin):
+    cid = new_contest(admin, "公開前のコンテスト", visible=False)
+    checked, unchecked = new_problem(admin, cid, "A", "確認した問題"), new_problem(admin, cid, "B", "未確認の問題")
+    set_check(checked, AC, total=1, time_ms=0, memory_kb=0, message="")
+
+    def visible() -> bool:
+        with SessionLocal() as db:
+            return db.get(Contest, cid).visible
+
+    def save(**data):
+        return admin.post(f"/admin/contests/{cid}", data={"name": "公開前のコンテスト", "penalty_minutes": "7", **data})
+
+    # AC チェックが済んでいない問題があれば、ほかの設定だけを保存して確認画面を出す
+    r = save(visible="on")
+    assert r.url.path == f"/admin/contests/{cid}/publish" and not visible()
+    assert "未確認の問題" in r.text and "確認した問題" not in r.text and "ACチェック未完了" in r.text
+    with SessionLocal() as db:
+        assert db.get(Contest, cid).penalty_minutes == 7
+    r = admin.post(f"/admin/contests/{cid}/publish")
+    assert "を公開しました" in r.text and visible()
+    # 公開した後の保存では確認しない。公開中に確認画面を開いても、管理画面に戻るだけ
+    assert save(visible="on").url.path == f"/admin/contests/{cid}" and visible()
+    assert admin.get(f"/admin/contests/{cid}/publish").url.path == f"/admin/contests/{cid}"
+    # 全部の問題が済んでいれば、そのまま公開する
+    assert not save().is_error and not visible()
+    set_check(unchecked, AC, total=1, time_ms=0, memory_kb=0, message="")
+    assert "すべての問題がACチェック済み" in admin.get(f"/admin/contests/{cid}/publish").text
+    assert save(visible="on").url.path == f"/admin/contests/{cid}" and visible()
+    r = TestClient(app).post(f"/admin/contests/{cid}/publish", follow_redirects=False)
+    assert r.headers["location"] == "/admin/login"

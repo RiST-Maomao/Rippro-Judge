@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import check_badge %}
 {% block title %}{{ contest.name }} の管理{% endblock %}
 {% block content %}
 <p><a href="/admin">← コンテスト一覧に戻る</a></p>
@@ -32,7 +33,7 @@
   </div>
   {% if problems %}
   <table class="table">
-    <thead><tr><th></th><th>問題名</th><th class="num">点数</th><th class="num">TL</th><th class="num">テストケース</th><th></th></tr></thead>
+    <thead><tr><th></th><th>問題名</th><th class="num">点数</th><th class="num">TL</th><th class="num">テストケース</th><th>ACチェック</th><th></th></tr></thead>
     <tbody>
     {% for p in problems %}
       <tr>
@@ -41,6 +42,7 @@
         <td class="num">{{ p.points }}</td>
         <td class="num">{{ p.time_limit_ms }} ms</td>
         <td class="num">{% set n = case_counts.get(p.id, 0) %}{% if n %}{{ n }}{% else %}<span class="danger">0（未登録）</span>{% endif %}</td>
+        <td>{{ check_badge(p) }}</td>
         <td><a href="/admin/problems/{{ p.id }}">編集・テストケース</a></td>
       </tr>
     {% endfor %}

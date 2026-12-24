@@ -15,10 +15,12 @@ from ..auth import hash_password, is_admin, verify_admin_password
 from ..contest import list_contests, list_problems, list_samples
 from ..db import get_db
 from ..judge.checker import EXACT, JUDGE_MODES, SPECIAL, CheckerError, JudgeSpec, rejected_samples
+from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
 from ..judge.worker import natural_key, worker
 from ..models import (
-    WJ, Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
+    AC, DEFAULT_MEMORY_LIMIT_MB, DEFAULT_TIME_LIMIT_MS, WJ,
+    Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
 )
 from ..statement import STATEMENT_SECTIONS, split_sections
 from ..testcase_upload import collect
@@ -152,11 +154,39 @@ def update_contest(
     contest.start_at = start
     contest.end_at = end
     contest.registration_open = registration_open is not None
-    contest.visible = visible is not None
+    # 公開するときに AC チェックが済んでいない問題があれば、ほかの設定だけを保存して、公開は確認画面で決めてもらう
+    confirm = visible is not None and not contest.visible and bool(_unchecked_problems(db, contest))
+    contest.visible = visible is not None and not confirm
     contest.penalty_minutes = max(0, min(penalty_minutes, 1000))
     db.commit()
     flash(request, "コンテスト設定を保存しました。", "success")
-    return back
+    return redirect(f"/admin/contests/{contest.id}/publish") if confirm else back
+
+
+def _unchecked_problems(db: Session, contest: Contest) -> list[Problem]:
+    return [p for p in list_problems(db, contest.id) if p.solution_status != AC]
+
+
+@router.get("/contests/{contest_id}/publish")
+def publish_form(contest_id: int, request: Request, db: Session = Depends(get_db)):
+    """公開の確認。"""
+    if r := _guard(request):
+        return r
+    contest = _get_contest(db, contest_id)
+    if contest.visible:
+        return redirect(f"/admin/contests/{contest.id}")
+    return render(request, db, "admin/publish.html", contest=contest, problems=_unchecked_problems(db, contest))
+
+
+@router.post("/contests/{contest_id}/publish")
+def publish_contest(contest_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    contest = _get_contest(db, contest_id)
+    contest.visible = True
+    db.commit()
+    flash(request, f"コンテスト「{contest.name}」を公開しました。", "success")
+    return redirect(f"/admin/contests/{contest.id}")
 
 
 @router.post("/contests/{contest_id}/delete")
@@ -178,8 +208,13 @@ def delete_contest(contest_id: int, request: Request, confirm_name: str = Form("
 # 作問画面では、設定・問題文・画像・サンプル・テストケースを 1 つのフォームでまとめて保存する（作成も編集も同じ）。
 # 送られてこなかった項目は変更しない。編集画面は変更した欄だけを送るので、複数人で同じ問題の別々の欄を
 # 直しても、互いの変更を古い内容で上書きしない。
+#
+# 「保存してACチェック」（check）では、保存した後にワーカーが模範解答を全ケースで判定する。
+# 判定に関わるものを変えて保存すると、未チェックに戻る。
 
-_TEXT_FIELDS = ("label", "title", *STATEMENT_SECTIONS, "judge_mode", "checker_source")
+_TEXT_FIELDS = (
+    "label", "title", *STATEMENT_SECTIONS, "judge_mode", "checker_source", "solution_language", "solution_source",
+)
 _NUMBER_FIELDS = {
     "points": ("点数", int),
     "time_limit_ms": ("実行時間制限", int),
@@ -187,6 +222,7 @@ _NUMBER_FIELDS = {
     "float_tolerance": ("許容誤差", float),
 }
 _SAMPLE_FIELD = re.compile(r"sample-(new)?(\d+)-(input|output|note)")
+_CASE_FIELD = re.compile(r"make_sample|unmake_sample|delete_case|sample-(new)?\d+-(input|output)")
 MAX_ASSET_BYTES = 2 * 1024 * 1024
 
 
@@ -209,17 +245,25 @@ def _uploads(form: FormData, name: str) -> list[UploadFile]:
     return [f for f in form.getlist(name) if getattr(f, "filename", None)]
 
 
-def _apply_fields(problem: Problem, form: FormData) -> None:
-    """設定と問題文をフォームの値にする。不正な値があれば ValueError。"""
+def _read_fields(problem: Problem, form: FormData) -> list[str]:
+    """設定・問題文・模範解答をフォームの値にする。数として読めない項目は変えずに、その名前を返す。"""
     for name in _TEXT_FIELDS:
         if name in form:
             setattr(problem, name, _text(form, name))
+    unreadable = []
     for name, (title, parse) in _NUMBER_FIELDS.items():
         if name in form:
             try:
                 setattr(problem, name, parse(form[name]))
             except ValueError:
-                raise ValueError(f"{title}の値が不正です。") from None
+                unreadable.append(title)
+    return unreadable
+
+
+def _apply_fields(problem: Problem, form: FormData) -> None:
+    """設定・問題文・模範解答をフォームの値にする。不正な値があれば ValueError。"""
+    if unreadable := _read_fields(problem, form):
+        raise ValueError(f"{'・'.join(unreadable)}の値が不正です。")
     problem.label, problem.title = problem.label.strip(), problem.title.strip()
     if not problem.label or not problem.title:
         raise ValueError("問題記号と問題名は必須です。")
@@ -228,13 +272,17 @@ def _apply_fields(problem: Problem, form: FormData) -> None:
     if not 100 <= problem.time_limit_ms <= 20000:
         raise ValueError("実行時間制限は 100〜20000 ms にしてください。")
     if not 16 <= problem.memory_limit_mb <= 1024:
-        raise ValueError("メモリ制限は 16〜1024 MB にしてください。")
+        raise ValueError("メモリ制限は 16〜1024 MiB にしてください。")
     if problem.judge_mode not in JUDGE_MODES:
         raise ValueError("判定方法が不正です。")
     if not 0 <= problem.float_tolerance <= 1:
         raise ValueError("許容誤差は 0〜1 にしてください。")
     if problem.judge_mode == SPECIAL and not problem.checker_source:
         raise ValueError("特別ジャッジにする場合は判定プログラムを入力してください。")
+    if problem.solution_source and "solution_language" in form and problem.solution_language not in LANGUAGES:
+        raise ValueError("模範解答の言語は、このサーバーでは使えません。ほかの言語を選んでください。")
+    if len(problem.solution_source.encode()) > config.MAX_SOURCE_BYTES:
+        raise ValueError(f"模範解答が大きすぎます（提出と同じく {config.MAX_SOURCE_BYTES // 1024} KB まで）。")
 
 
 def _normalize_case_text(text: str) -> bytes:
@@ -343,11 +391,44 @@ def _save_testcases(db: Session, problem: Problem, uploads: list[UploadFile]) ->
     return messages
 
 
+def _judge_settings(problem: Problem) -> tuple:
+    """ケースのほかに、模範解答の判定結果を左右するもの。"""
+    return (
+        problem.time_limit_ms, problem.memory_limit_mb, JudgeSpec.of(problem),
+        problem.solution_language, problem.solution_source,
+    )
+
+
+def _count_cases(db: Session, problem: Problem) -> int:
+    return db.scalar(select(func.count()).select_from(Testcase).where(Testcase.problem_id == problem.id))
+
+
+def _update_check(db: Session, problem: Problem, form: FormData, settings_changed: bool) -> list[tuple[str, str]]:
+    """AC チェックを始めるか、判定に関わるものが変わったので未チェックに戻す。"""
+    messages = []
+    if "check" in form:
+        if not problem.solution_source:
+            raise ValueError("ACチェックをするには、模範解答を入力してください。")
+        if not _count_cases(db, problem):
+            raise ValueError("ACチェックをするには、サンプルかテストケースを登録してください。")
+        status = WJ
+    elif settings_changed or _uploads(form, "testcases") or any(_CASE_FIELD.fullmatch(name) for name in form):
+        status = ""
+        if problem.solution_status == AC:
+            messages.append(("warn", "判定に関わる変更をしたので、「ACチェック済み」を外しました。もう一度ACチェックをしてください。"))
+    else:
+        return []
+    # 読み込んだ後にチェックが始まっていても確実に上書きするため、値が同じでも UPDATE する
+    db.execute(update(Problem).where(Problem.id == problem.id).values(solution_status=status, solution_result=None))
+    return messages
+
+
 def _save_problem(db: Session, problem: Problem, form: FormData) -> list[tuple[str, str]]:
     """フォームの内容をまとめて保存し、画面に表示する (種類, メッセージ) を返す。
 
     1 つでも不正な値があれば、何も保存せずに ValueError。
     """
+    settings_before = _judge_settings(problem)
     try:
         _apply_fields(problem, form)
         db.add(problem)
@@ -360,6 +441,7 @@ def _save_problem(db: Session, problem: Problem, form: FormData) -> list[tuple[s
         messages += _save_testcases(db, problem, _uploads(form, "testcases"))
         db.flush()  # 新しいサンプルの番号が、いま登録したケースの名前と重ならないようにする
         _save_samples(db, problem, form)
+        messages += _update_check(db, problem, form, _judge_settings(problem) != settings_before)
     except ValueError:
         db.rollback()
         raise
@@ -406,11 +488,12 @@ def _form_result(request: Request, url: str, messages: list[tuple[str, str]], st
     return redirect(url)
 
 
-def _new_problem(contest: Contest) -> Problem:
+def _new_problem(contest_id: int | None = None) -> Problem:
     return Problem(
-        contest_id=contest.id, label="", title="", **dict.fromkeys(STATEMENT_SECTIONS, ""),
-        points=100, time_limit_ms=2000, memory_limit_mb=256,
+        contest_id=contest_id, label="", title="", **dict.fromkeys(STATEMENT_SECTIONS, ""),
+        points=100, time_limit_ms=DEFAULT_TIME_LIMIT_MS, memory_limit_mb=DEFAULT_MEMORY_LIMIT_MB,
         judge_mode=EXACT, float_tolerance=1e-6, checker_source="",
+        solution_language=DEFAULT_LANGUAGE, solution_source="", solution_status="",
     )
 
 
@@ -427,7 +510,7 @@ def new_problem_form(contest_id: int, request: Request, db: Session = Depends(ge
     if r := _guard(request):
         return r
     contest = _get_contest(db, contest_id)
-    problem = _new_problem(contest)
+    problem = _new_problem(contest.id)
     problem.label = _next_label(list_problems(db, contest.id))
     return render(
         request, db, "admin/problem_form.html", contest=contest, problem=problem, is_new=True,
@@ -441,14 +524,15 @@ def create_problem(
 ):
     if r := _guard(request):
         return r
-    problem = _new_problem(_get_contest(db, contest_id))
+    problem = _new_problem(_get_contest(db, contest_id).id)
     try:
         messages = _save_problem(db, problem, form)
     except ValueError as e:
         return _form_result(request, f"/admin/contests/{contest_id}/problems/new", [("error", str(e))], 400)
     messages.insert(0, ("success", f"問題 {problem.label} を作成しました。"))
     messages += _check_checker(db, problem)
-    if not db.scalar(select(func.count()).select_from(Testcase).where(Testcase.problem_id == problem.id)):
+    worker.wake()  # AC チェックを頼まれていれば始める（判定プログラムの確認より先だと、終わるまで保存が待たされる）
+    if not _count_cases(db, problem):
         messages.append(("warn", "テストケースがまだありません。登録するまで提出を判定できません。"))
     return _form_result(request, f"/admin/problems/{problem.id}", messages)
 
@@ -500,6 +584,7 @@ def update_problem(
         return _form_result(request, url, [("error", str(e))], 400)
     messages.insert(0, ("success", "問題を保存しました。"))
     messages += _check_checker(db, problem)
+    worker.wake()  # AC チェックを頼まれていれば始める（判定プログラムの確認より先だと、終わるまで保存が待たされる）
     if JudgeSpec.of(problem) != judge_before and problem.submissions:
         messages.append((
             "info", "判定方法を変更しました。既存の提出に反映するには「この問題の全提出をリジャッジ」を押してください。",
@@ -515,7 +600,9 @@ def preview_problem(
     """作問画面のプレビュー。フォームの内容を、保存せずに問題ページと同じテンプレートで描画する。"""
     if r := _guard(request):
         return r
-    problem = Problem(id=problem_id, **{key: _text(form, key) for key in ("label", "title", *STATEMENT_SECTIONS)})
+    problem = _new_problem()
+    problem.id = problem_id
+    _read_fields(problem, form)  # 入力途中で数として読めない項目は、初期値で表示する
     edits, new = _sample_edits(form)
     stored = []
     if problem_id is not None:
@@ -529,7 +616,16 @@ def preview_problem(
         for c in stored if c.id not in removed
     ]
     samples += [_edit_sample(_blank_sample(), values) for values in new]
-    return templates.TemplateResponse(request, "admin/_preview.html", {"problem": problem, "samples": samples})
+    return templates.TemplateResponse(request, "_problem.html", {"problem": problem, "samples": samples})
+
+
+@router.get("/problems/{problem_id}/check")
+def check_result(problem_id: int, request: Request, db: Session = Depends(get_db)):
+    """AC チェックの結果（作問画面がチェック中に繰り返し読み込む）。"""
+    if r := _guard(request):
+        return r
+    problem = _get_problem(db, problem_id)
+    return templates.TemplateResponse(request, "admin/_check.html", {"problem": problem})
 
 
 @router.post("/problems/{problem_id}/delete")

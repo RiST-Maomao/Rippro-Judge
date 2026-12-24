@@ -33,7 +33,8 @@ class TestOutcome:
     results: list[TestCaseResult] = field(default_factory=list)
 
 
-def _text(data: bytes) -> str:
+def display_text(data: bytes) -> str:
+    """画面に出すための文字列。長ければ途中で切る。"""
     s = data[:OUTPUT_DISPLAY_LIMIT].decode("utf-8", errors="replace")
     return s + ("\n...(省略)" if len(data) > OUTPUT_DISPLAY_LIMIT else "")
 
@@ -76,9 +77,9 @@ def run_tests(
                     verdict = "IE"
             outcome.results.append(TestCaseResult(
                 name=name,
-                input=_text(input_data),
-                expected=_text(expected) if expected is not None else None,
-                output=_text(res.output),
+                input=display_text(input_data),
+                expected=display_text(expected) if expected is not None else None,
+                output=display_text(res.output),
                 verdict=verdict,
                 time_ms=res.time_ms,
                 memory_kb=res.memory_kb,

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     Float,
@@ -32,6 +33,10 @@ IE = "IE"  # 内部エラー（テストケース未登録など）
 PENDING_STATUSES = (WJ, JUDGING)
 # ペナルティの対象外（コンパイルエラーと内部エラー）
 NO_PENALTY_STATUSES = (CE, IE)
+
+# 新しい問題の制限の初期値。これと違う実行時間制限は、参加者が見落とさないように太字で表示する
+DEFAULT_TIME_LIMIT_MS = 2000
+DEFAULT_MEMORY_LIMIT_MB = 256
 
 
 class Contest(Base):
@@ -129,12 +134,17 @@ class Problem(Base):
     input_format: Mapped[str] = mapped_column(Text, default="")
     output_format: Mapped[str] = mapped_column(Text, default="")
     points: Mapped[int] = mapped_column(Integer, default=100)
-    time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
-    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+    time_limit_ms: Mapped[int] = mapped_column(Integer, default=DEFAULT_TIME_LIMIT_MS)
+    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=DEFAULT_MEMORY_LIMIT_MB)
     # 判定方法: exact（完全一致）/ float（誤差許容）/ special（特別ジャッジ）
     judge_mode: Mapped[str] = mapped_column(String(16), default="exact")
     float_tolerance: Mapped[float] = mapped_column(Float, default=1e-6)  # 絶対誤差・相対誤差の許容値
     checker_source: Mapped[str] = mapped_column(Text, default="")  # 特別ジャッジの C++ ソース（testlib 可）
+    # 模範解答と、それを全ケースで判定した結果（AC チェック）。判定に関わるものを変えると未チェックに戻す
+    solution_language: Mapped[str] = mapped_column(String(32), default="cpp")
+    solution_source: Mapped[str] = mapped_column(Text, default="")
+    solution_status: Mapped[str] = mapped_column(String(16), default="")  # 提出と同じ判定結果。空なら未チェック
+    solution_result: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))  # 作問画面に出す詳細
 
     contest: Mapped[Contest] = relationship(back_populates="problems")
     testcases: Mapped[list[Testcase]] = relationship(
