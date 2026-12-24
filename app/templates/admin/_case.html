@@ -46,7 +46,7 @@
   <label class="check"><input type="checkbox" name="{{ move }}" value="{{ case.id }}"> {{ label }}</label>
   <label class="check danger"><input type="checkbox" name="delete_case" value="{{ case.id }}"> 削除</label>
   {% else %}
-  <button type="button" class="link danger small" data-cancel-case>取り消し</button>
+  <button type="button" class="link danger small" data-cancel-case>削除</button>
   {% endif %}
 </span>
 {% endmacro %}

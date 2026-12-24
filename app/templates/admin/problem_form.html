@@ -199,12 +199,14 @@ int main(int argc, char* argv[]) {
     </div>
     <div class="actions-left">
       <button type="button" class="btn btn-ghost btn-small" id="add-case">＋ テストケースを追加</button>
-      <label class="btn btn-ghost btn-small">ファイルからまとめて追加<input type="file" id="case-files" class="visually-hidden" multiple></label>
+      <label class="btn btn-ghost btn-small">入力ファイルをまとめて追加<input type="file" data-case-files="input" class="visually-hidden" multiple></label>
+      <label class="btn btn-ghost btn-small" data-mode="exact float">出力ファイルをまとめて追加<input type="file" data-case-files="output" class="visually-hidden" multiple></label>
     </div>
     <p class="muted small">
-      「まとめて追加」では、選んだファイル（複数可・zip 可）を名前で組にします。ファイルや <code>in</code>・<code>out</code> フォルダを、ここにドラッグしても追加できます。
-      組になるのは、<code>input1.txt</code> と <code>output1.txt</code>、<code>1.in</code> と <code>1.out</code>、<code>in/1.txt</code> と <code>out/1.txt</code> などです。
-      テスト名は、追加した後に直せます。同じテスト名があれば中身を差し替え、名前に <code>sample</code> を含むものはサンプルに入れます。
+      「まとめて追加」では、ファイルの名前（拡張子の前）がテスト名になります。<span data-mode="exact float">入力ファイルを全部選んでから、同じ名前の出力ファイルを全部選ぶと、組になります。</span>
+      <code>1.in</code> と <code>1.out</code>、<code>input1.txt</code> と <code>output1.txt</code> のように名前で区別できるものや zip は、どちらのボタンでも一度に選べます。
+      <code>in</code>・<code>out</code> フォルダは、ここにドラッグしても追加できます。
+      同じテスト名があれば中身を差し替え、名前に <code>sample</code> を含むものはサンプルに入れます。
     </p>
   </section>
 
@@ -266,7 +268,7 @@ int main(int argc, char* argv[]) {
     <figcaption>
       <code></code> <span class="badge">未保存</span>
       <button type="button" class="btn btn-small btn-ghost" data-insert-image>本文に入れる</button>
-      <button type="button" class="link danger small" data-cancel-image>取り消し</button>
+      <button type="button" class="link danger small" data-cancel-image>削除</button>
     </figcaption>
   </figure>
 </template>
