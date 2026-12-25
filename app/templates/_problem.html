@@ -1,0 +1,56 @@
+{# 問題（題名・制限・配点・問題文・サンプル）。問題ページと、作問画面のプレビューで共通に使う（problem と samples を渡す） #}
+{% from "_macros.html" import time_limit %}
+{% set asset_base = "/problems/%s/assets/"|format(problem.id or "new") %}
+{# 問題文の欄しか書かれていない問題には見出しを付けない（見出しごと書かれた以前の問題文など） #}
+{% set titled = problem.constraints or problem.input_format or problem.output_format %}
+{% set interactive = problem.judge_mode == "interactive" %}
+<div class="card problem">
+  <h1>{{ problem.label }} - {{ problem.title }}</h1>
+  <p class="limits">実行時間制限: {{ time_limit(problem) }} / メモリ制限: {{ problem.memory_limit_mb }} MiB</p>
+  <p class="limits">配点: {{ problem.points }} 点</p>
+  {% if problem.judge_mode == "float" %}
+  <p class="judge-note">絶対誤差または相対誤差が {{ '%g'|format(problem.float_tolerance) }} 以下なら正解</p>
+  {% elif problem.judge_mode == "special" %}
+  <p class="judge-note">答えが複数ある場合はどれを出力しても正解</p>
+  {% elif interactive %}
+  <p class="judge-note">インタラクティブ問題</p>
+  <div class="flash flash-info">
+    この問題では、あなたのプログラムとジャッジが標準入出力で対話します。<strong>1 回出力するごとに改行し、flush してください</strong>（しないとジャッジに届かず、TLE になります）。
+    例: C++ は <code>cout &lt;&lt; x &lt;&lt; endl;</code>、Python は <code>print(x, flush=True)</code>、Java は <code>System.out.flush();</code>
+  </div>
+  {% endif %}
+
+  <article class="statement">
+    {% for key, title in STATEMENT_SECTIONS.items() if problem[key] %}
+    <section data-section="{{ key }}">
+      {% if titled %}<h2>{{ title }}</h2>{% endif %}
+      {{ problem[key]|statement(asset_base) }}
+    </section>
+    {% endfor %}
+
+    {% for c in samples %}
+    {% set n = loop.index %}
+    <section data-section="sample-{{ n }}">
+      {% for kind, title, data in [("input", "ジャッジに渡される値の例" if interactive else "入力例", c.input_data), ("output", "出力例", c.output_data)] if data or not interactive %}
+      {% set pv = sample_preview(data) %}
+      {% set url = "/problems/%s/samples/%s/%s.txt"|format(problem.id, c.id, kind) %}
+      <div class="sample">
+        <div class="sample-head"><h3>{{ title }} {{ n }}</h3>
+          {% if not pv.truncated %}
+            <button type="button" class="btn btn-small btn-ghost" data-copy-target="sample-{{ kind }}-{{ n }}">コピー</button>
+          {% elif c.id %}
+            <button type="button" class="btn btn-small btn-ghost" data-copy-url="{{ url }}">全部コピー</button>
+            <a class="btn btn-small btn-ghost" href="{{ url }}" download="{{ kind }}{{ n }}.txt">ダウンロード</a>
+          {% endif %}
+        </div>
+        {# タグの直後の改行は HTML で無視される。これが無いと、空行で始まるサンプルの 1 行目が消える #}
+        <pre id="sample-{{ kind }}-{{ n }}">
+{{ pv.text }}</pre>
+        {% if pv.truncated %}<p class="muted small">大きいため先頭だけ表示しています（全 {{ pv.lines }} 行・{{ pv.size }}）。</p>{% endif %}
+      </div>
+      {% endfor %}
+      {% if c.note %}<div class="sample-note">{{ c.note|statement(asset_base) }}</div>{% endif %}
+    </section>
+    {% endfor %}
+  </article>
+</div>

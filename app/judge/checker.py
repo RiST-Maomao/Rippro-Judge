@@ -3,12 +3,14 @@
 - exact   … 完全一致（行末の空白と末尾の空行の違いは無視）
 - float   … 空白区切りで値を比べ、数値は絶対誤差か相対誤差が許容値以下なら一致とみなす
 - special … 作問者が書いた判定プログラム（testlib の checker と同じ形式）で判定する
-            `checker 入力 提出者の出力 想定解の出力` を実行し、終了コード 0 なら AC、1/2 なら WA。
+            `checker 入力 提出者の出力 空のファイル` を実行し、終了コード 0 なら AC、1/2 なら WA。
+            登録されている出力は使わない（サンプルの出力例は、問題ページに出すためだけのもの）。
 - interactive … 提出プログラムと対話しながら判定するプログラムを作問者が書く（interactive.py）
 """
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import os
 import re
@@ -16,7 +18,9 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 from .. import config
@@ -54,18 +58,19 @@ class CheckerError(Exception):
     """判定プログラムのコンパイル失敗や異常終了（作問者側の問題なので IE にする）。"""
 
 
+# 提出の出力は MAX_OUTPUT_MB まで大きくなる。全部の行や値をリストにすると、その 10 倍以上のメモリを使って
+# サーバーごと落ちることがあるので、どちらの比べ方でも先頭から 1 つずつ取り出す。
+
 # ---------- 完全一致 ----------
 
-def _normalize(data: bytes) -> list[str]:
-    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-    lines = [line.rstrip() for line in text.split("\n")]
-    while lines and lines[-1] == "":
-        lines.pop()
-    return lines
+def _lines(data: bytes) -> Iterator[str]:
+    """行末の空白を除いた行（改行は LF・CRLF・CR のどれでもよい）。"""
+    return (line.rstrip() for line in io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace"))
 
 
 def outputs_match(actual: bytes, expected: bytes) -> bool:
-    return _normalize(actual) == _normalize(expected)
+    # 短いほうの足りない行は空とみなすので、末尾の空行の違いは無視される
+    return all(a == e for a, e in zip_longest(_lines(actual), _lines(expected), fillvalue=""))
 
 
 # ---------- 誤差許容 ----------
@@ -73,13 +78,13 @@ def outputs_match(actual: bytes, expected: bytes) -> bool:
 _NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 
+def _tokens(data: bytes) -> Iterator[str]:
+    return (m[0] for m in re.finditer(r"\S+", data.decode("utf-8", errors="replace")))
+
+
 def floats_match(actual: bytes, expected: bytes, tolerance: float) -> bool:
     """空白区切りのトークンを順に比べる。両方が数値なら |a-b| <= tol または |a-b| <= tol*|b| で一致。"""
-    a_tokens = actual.decode("utf-8", errors="replace").split()
-    e_tokens = expected.decode("utf-8", errors="replace").split()
-    if len(a_tokens) != len(e_tokens):
-        return False
-    for a, e in zip(a_tokens, e_tokens):
+    for a, e in zip_longest(_tokens(actual), _tokens(expected), fillvalue=""):  # 個数が違えば、空と比べて不一致になる
         if a == e:
             continue
         if not (_NUMBER.fullmatch(a) and _NUMBER.fullmatch(e)):
@@ -136,22 +141,23 @@ def compile_checker(source: str) -> Path:
         return binary
 
 
-def run_checker(ws, binary: Path, input_data: bytes, output: bytes, answer: bytes) -> tuple[bool, str]:
+def run_checker(ws, binary: Path, input_data: bytes, output: bytes) -> tuple[bool, str]:
     """判定プログラムを実行して (AC か, 判定プログラムのメッセージ) を返す。"""
     from .sandbox import run_limited, sandbox_dir
 
     check_dir = sandbox_dir(ws.root / "check")
     try:
-        for name, data in (("input.txt", input_data), ("output.txt", output), ("answer.txt", answer)):
+        # testlib は想定解の出力（3 つ目のファイル）も必ず開くので、空のファイルを置く
+        files = {"input.txt": input_data, "output.txt": output, "answer.txt": b""}
+        for name, data in files.items():
             (check_dir / name).write_bytes(data)
+            os.chmod(check_dir / name, 0o644)
         shutil.copyfile(binary, check_dir / "checker")
         os.chmod(check_dir / "checker", 0o755)
-        for name in ("input.txt", "output.txt", "answer.txt"):
-            os.chmod(check_dir / name, 0o644)
         msg_path = ws.io / "checker.txt"
         with open(msg_path, "wb") as msg:
             res = run_limited(
-                ("./checker", "input.txt", "output.txt", "answer.txt"),
+                ("./checker", *files),
                 cwd=check_dir,
                 result_dir=ws.io,
                 stdin=subprocess.DEVNULL,
@@ -171,6 +177,26 @@ def run_checker(ws, binary: Path, input_data: bytes, output: bytes, answer: byte
     if res.signal is None and res.exit_code in (1, 2):  # testlib の WA / PE
         return False, message
     raise CheckerError(f"判定プログラムが異常終了しました（終了コード {res.exit_code}, シグナル {res.signal}）。\n{message}")
+
+
+def rejected_samples(source: str, samples: Iterable[tuple[str, bytes, bytes]]) -> list[tuple[str, str]]:
+    """サンプル (名前, 入力, 出力) のうち、出力が判定プログラムで不正解になるものの (名前, メッセージ) を返す。
+
+    サンプルの出力は正解のはずなので、不正解になるなら出力か判定プログラムのどちらかが間違っている。
+    """
+    from .sandbox import Workspace
+
+    binary = compile_checker(source)
+    rejected = []
+    with Workspace() as ws:
+        for name, input_data, output in samples:
+            try:
+                ok, message = run_checker(ws, binary, input_data, output)
+            except CheckerError as e:
+                raise CheckerError(f"サンプル {name} を判定できませんでした。{e}") from e
+            if not ok:
+                rejected.append((name, message))
+    return rejected
 
 
 class Judge:
@@ -199,13 +225,14 @@ class Judge:
             )
         res = execute(ws, lang, input_data, time_limit_ms, memory_mb, stop=stop)
         if res.status == "OK":
-            res.status = "AC" if self.accepts(ws, input_data, res.output, expected) else "WA"
+            ok, res.message = self.accepts(ws, input_data, res.output, expected)
+            res.status = "AC" if ok else "WA"
         return res
 
-    def accepts(self, ws, input_data: bytes, output: bytes, expected: bytes) -> bool:
-        if self.spec.mode == FLOAT:
-            return floats_match(output, expected, self.spec.tolerance)
+    def accepts(self, ws, input_data: bytes, output: bytes, expected: bytes) -> tuple[bool, str]:
+        """(AC か, 判定プログラムのメッセージ) を返す。特別ジャッジ以外では、メッセージは空。"""
         if self.spec.mode == SPECIAL:
-            ok, _ = run_checker(ws, self._binary, input_data, output, expected)
-            return ok
-        return outputs_match(output, expected)
+            return run_checker(ws, self._binary, input_data, output)
+        if self.spec.mode == FLOAT:
+            return floats_match(output, expected, self.spec.tolerance), ""
+        return outputs_match(output, expected), ""

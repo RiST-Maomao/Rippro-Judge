@@ -317,7 +317,8 @@ class ExecResult:
     memory_kb: int
     output: bytes = b""
     stderr: bytes = b""  # 末尾だけ
-    dialog: str | None = None  # インタラクティブ問題のやりとり（コードテストのときだけ記録する）
+    message: str = ""  # 判定プログラムのメッセージ
+    dialog: str | None = None  # インタラクティブ問題のやりとり（コードテストと AC チェックのときだけ記録する）
 
 
 def wall_limit_sec(time_limit_ms: int) -> float:

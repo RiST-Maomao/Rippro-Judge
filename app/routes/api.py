@@ -11,13 +11,13 @@ from pydantic import BaseModel
 
 from .. import config
 from ..auth import current_user, is_admin
-from ..contest import can_see_contest, can_view_problems, team_of
+from ..contest import can_see_contest, can_view_problems, list_samples, team_of
 from ..db import SessionLocal
 from ..judge.checker import CheckerError, JudgeSpec
 from ..judge.codetest import run_tests, syntax_check
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
 from ..judge.scheduler import cpu_lock
-from ..judge.worker import CHECKER_FAILURE_MESSAGE, natural_key
+from ..judge.worker import CHECKER_FAILURE_MESSAGE, case_args
 from ..models import Contest, Problem
 from ..web import contest_status
 
@@ -120,10 +120,9 @@ def api_code_test(body: CodeTestRequest, request: Request):
                 return _error("入力が大きすぎます。")
             cases = [("自由入力", stdin, None)]
         else:
-            samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
-            if not samples:
+            cases = case_args(list_samples(db, problem.id))
+            if not cases:
                 return _error("この問題にはサンプルが登録されていません。")
-            cases = [(c.name, c.input_data, c.output_data) for c in samples]
 
     with _state_lock:
         if key in _running_tests:

@@ -15,16 +15,17 @@ from .. import config
 from ..auth import current_user, is_admin
 from ..clarifications import announcements, pick_problem, visible_clarifications
 from ..contest import (
-    ENDED, can_see_contest, can_submit, can_view_editorial, can_view_problems, contest_phase, freeze_time,
-    group_contests, is_frozen, list_contests, list_problems, team_of,
+    ENDED, can_see_contest, can_submit, can_view_editorial, can_view_problems, contest_phase, count_problems,
+    freeze_time, group_contests, is_frozen, list_contests, list_problems, list_samples, team_of,
 )
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
-from ..judge.worker import natural_key, worker
+from ..judge.worker import worker
 from ..models import (
     AC, PENDING_STATUSES, Clarification, Contest, Problem, ProblemAsset, Submission, TeamMember, Testcase,
 )
 from ..standings import compute_standings
+from ..statement import STATEMENT_SECTIONS
 from ..timeutil import utcnow
 from ..web import flash, redirect, render
 
@@ -38,8 +39,11 @@ MAX_QUESTION_CHARS = 2000
 
 @router.api_route("/", methods=["GET", "HEAD"])
 def home(request: Request, db: Session = Depends(get_db)):
-    contests = list_contests(db, is_admin(request))
-    return render(request, db, "contests.html", groups=group_contests(contests))
+    admin = is_admin(request)
+    return render(
+        request, db, "contests.html", groups=group_contests(list_contests(db, admin)),
+        problem_counts=count_problems(db) if admin else {},
+    )
 
 
 def get_visible_contest(db: Session, request: Request, contest_id: int) -> Contest:
@@ -156,10 +160,9 @@ def problem_detail(
     from_sub = db.get(Submission, from_id) if from_id is not None else None
     if from_sub is not None and (from_sub.problem_id != problem.id or not _can_see_submission(request, db, from_sub)):
         from_sub = None
-    samples = sorted((c for c in problem.testcases if c.is_sample), key=lambda c: natural_key(c.name))
     return render(
-        request, db, "problem.html", contest=contest, problem=problem, samples=samples, from_sub=from_sub,
-        show_editorial=can_view_editorial(contest, is_admin(request)),
+        request, db, "problem.html", contest=contest, problem=problem, samples=list_samples(db, problem_id),
+        from_sub=from_sub, show_editorial=can_view_editorial(contest, is_admin(request)),
     )
 
 
@@ -184,6 +187,14 @@ def sample_file(problem_id: int, case_id: int, kind: str, request: Request, db: 
     return Response(data, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "private, no-cache"})
 
 
+def _only_in_editorial(db: Session, problem: Problem, name: str) -> bool:
+    """解説にだけ使う画像か（解説と同じく、コンテストが終わるまで見せない）。"""
+    if name not in problem.editorial:
+        return False
+    notes = db.scalars(select(Testcase.note).where(Testcase.problem_id == problem.id, Testcase.is_sample.is_(True)))
+    return not any(name in text for text in [*(getattr(problem, key) for key in STATEMENT_SECTIONS), *notes])
+
+
 @router.get("/problems/{problem_id}/assets/{name}")
 def problem_asset(problem_id: int, name: str, request: Request, db: Session = Depends(get_db)):
     """問題文の画像。問題と同じく、コンテスト開始前は管理者にしか見えない。"""
@@ -195,9 +206,7 @@ def problem_asset(problem_id: int, name: str, request: Request, db: Session = De
     ).first()
     if asset is None:
         raise HTTPException(404)
-    # 解説にだけ使う画像は、解説と同じくコンテストが終わるまで見せない
-    editorial_only = name in problem.editorial and name not in problem.statement
-    if editorial_only and not can_view_editorial(problem.contest, is_admin(request)):
+    if not can_view_editorial(problem.contest, is_admin(request)) and _only_in_editorial(db, problem, name):
         raise HTTPException(404)
     return Response(
         asset.data,

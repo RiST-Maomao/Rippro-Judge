@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     Float,
@@ -33,6 +34,10 @@ PENDING_STATUSES = (WJ, JUDGING)
 # ペナルティの対象外（コンパイルエラーと内部エラー）
 NO_PENALTY_STATUSES = (CE, IE)
 
+# 新しい問題の制限の初期値。これと違う実行時間制限は、参加者が見落とさないように太字で表示する
+DEFAULT_TIME_LIMIT_MS = 2000
+DEFAULT_MEMORY_LIMIT_MB = 256
+
 
 class Contest(Base):
     """コンテスト。複数を同時に開催できる（問題・チームはコンテストごと）。"""
@@ -40,7 +45,7 @@ class Contest(Base):
     __tablename__ = "contest"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(200), default="Rippro コンテスト")
+    name: Mapped[str] = mapped_column(String(200), default="RiPPro コンテスト")
     start_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     end_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # チームの作成・参加を受け付けるか
@@ -131,20 +136,27 @@ class Problem(Base):
     contest_id: Mapped[int] = mapped_column(ForeignKey("contest.id", ondelete="CASCADE"), index=True)
     label: Mapped[str] = mapped_column(String(16))  # A, B, C ...
     title: Mapped[str] = mapped_column(String(200))
+    # 問題文は項目ごとに分けて持つ（どれも Markdown）。見出しは statement.STATEMENT_SECTIONS
     statement: Mapped[str] = mapped_column(Text, default="")
+    constraints: Mapped[str] = mapped_column(Text, default="")
+    input_format: Mapped[str] = mapped_column(Text, default="")
+    output_format: Mapped[str] = mapped_column(Text, default="")
     editorial: Mapped[str] = mapped_column(Text, default="")  # 解説（Markdown）。コンテスト終了後に公開する
     points: Mapped[int] = mapped_column(Integer, default=100)
-    time_limit_ms: Mapped[int] = mapped_column(Integer, default=2000)
-    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+    time_limit_ms: Mapped[int] = mapped_column(Integer, default=DEFAULT_TIME_LIMIT_MS)
+    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=DEFAULT_MEMORY_LIMIT_MB)
     # 判定方法: exact（完全一致）/ float（誤差許容）/ special（特別ジャッジ）/ interactive（インタラクティブ）
     judge_mode: Mapped[str] = mapped_column(String(16), default="exact")
     float_tolerance: Mapped[float] = mapped_column(Float, default=1e-6)  # 絶対誤差・相対誤差の許容値
     checker_source: Mapped[str] = mapped_column(Text, default="")  # 特別ジャッジの C++ ソース（testlib 可）
     interactor_source: Mapped[str] = mapped_column(Text, default="")  # インタラクティブ問題の判定プログラム（同上）
-    # テストケースの自動生成（judge/generate.py）: 入力を作る Python のコードと、出力を作る想定解
+    # テストケースの自動生成（judge/generate.py）で、入力を作る Python のコード。出力は模範解答で作る
     generator_source: Mapped[str] = mapped_column(Text, default="")
-    solution_source: Mapped[str] = mapped_column(Text, default="")
+    # 模範解答と、それを全ケースで判定した結果（AC チェック）。判定に関わるものを変えると未チェックに戻す
     solution_language: Mapped[str] = mapped_column(String(32), default="cpp")
+    solution_source: Mapped[str] = mapped_column(Text, default="")
+    solution_status: Mapped[str] = mapped_column(String(16), default="")  # 提出と同じ判定結果。空なら未チェック
+    solution_result: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))  # 作問画面に出す詳細
 
     contest: Mapped[Contest] = relationship(back_populates="problems")
     testcases: Mapped[list[Testcase]] = relationship(
@@ -180,17 +192,24 @@ class Testcase(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     problem_id: Mapped[int] = mapped_column(ForeignKey("problem.id", ondelete="CASCADE"), index=True)
-    name: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))  # テスト名の「.txt」より前の部分
     # Render 無料プランは永続ディスクが無いので、テストケースも DB に保存する。
     # 大きいことがあるので、使うときにだけ読み込む（問題ページを開くたびに全ケースを読み込むと、メモリが足りなくなる）。
     input_data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True, deferred_group="data")
+    # 長さ 0 は、まだ登録していないことを表す（インタラクティブ問題では、使わないので省略したことを表す）
     output_data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True, deferred_group="data")
     # サンプル（問題ページに入力例・出力例として表示し、コードテストで使う）。ジャッジでも実行される。
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(Text, default="")  # サンプルの説明（Markdown）
     # サイトで自動生成したケース（生成し直すと、まとめて入れ替わる）
     generated: Mapped[bool] = mapped_column(Boolean, default=False)
 
     problem: Mapped[Problem] = relationship(back_populates="testcases")
+
+    @property
+    def file_name(self) -> str:
+        """画面に出すテスト名。"""
+        return f"{self.name}.txt"
 
 
 class Submission(Base):

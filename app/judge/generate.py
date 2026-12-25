@@ -1,6 +1,6 @@
 """テストケースの自動生成。
 
-作問者が書いた Python のコード（gen_runner.py の関数を使える）で入力を作り、想定解を実行して出力を作る。
+作問者が書いた Python のコード（gen_runner.py の関数を使える）で入力を作り、模範解答を実行して出力を作る。
 時間がかかるので別のスレッドで実行し、経過は管理画面（admin/generate.html）に表示する。
 ジャッジやコードテストが来たら中断して譲るので、コンテスト中に使っても参加者を待たせない。
 """
@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 
 from ..db import SessionLocal
 from ..models import Problem, Testcase
@@ -76,7 +76,7 @@ TEMPLATES = {
 
 
 class GenerationError(Exception):
-    """作問者のコードや想定解に問題があって生成できない（メッセージを画面に表示する）。"""
+    """作問者のコードや模範解答に問題があって生成できない（メッセージを画面に表示する）。"""
 
 
 @dataclass
@@ -87,7 +87,7 @@ class Case:
     output_path: Path
     input_size: int
     output_size: int
-    time_ms: int | None = None  # 想定解の実行時間
+    time_ms: int | None = None  # 模範解答の実行時間
     name: str = ""  # 登録したときの名前
     input_preview: str = ""  # 試しに作ったときだけ
     output_preview: str = ""
@@ -195,21 +195,21 @@ class _Generation:
         return bool(self.problem.solution_source.strip())
 
     def _prepare(self) -> None:
-        """入力を作るコードを置き、想定解と判定プログラムをコンパイルする。"""
+        """入力を作るコードを置き、模範解答と判定プログラムをコンパイルする。"""
         runner = Path(__file__).with_name("gen_runner.py").read_text(encoding="utf-8")
         self.generator.write_source(self.python.source_name, runner)
         self.generator.write_source("generator.py", self.problem.generator_source)
         if not self.has_solution:
             return
         if self.language is None:
-            raise GenerationError(f"想定解の言語が使えません: {self.problem.solution_language}")
-        self.job.current = "想定解のコンパイル"
+            raise GenerationError(f"模範解答の言語が使えません: {self.problem.solution_language}")
+        self.job.current = "模範解答のコンパイル"
         self.solution.write_source(self.language.source_name, self.problem.solution_source)
         with _turn(self.solution):
             if self.language.compile_cmd:
                 ok, message = compile_in(self.solution, self.language.compile_cmd, env=self.language.env)
                 if not ok:
-                    raise GenerationError(f"想定解のコンパイルに失敗しました。\n{message}")
+                    raise GenerationError(f"模範解答のコンパイルに失敗しました。\n{message}")
             if self.spec.uses_program:
                 try:
                     self.judge = Judge(self.spec)
@@ -244,7 +244,7 @@ class _Generation:
         return case
 
     def _solve(self, data: bytes, where: str) -> tuple[bytes, int]:
-        """想定解を実行して (出力, 実行時間) を返す。インタラクティブ問題では、対話して正解することだけを確かめる。"""
+        """模範解答を実行して (出力, 実行時間) を返す。インタラクティブ問題では、対話して正解することだけを確かめる。"""
         ws, limits = self.solution, (self.problem.time_limit_ms, self.problem.memory_limit_mb)
         try:
             if self.spec.mode == INTERACTIVE:
@@ -253,27 +253,30 @@ class _Generation:
                 res = _run(ws, lambda stop: execute(ws, self.language, data, *limits, stop=stop))
             if res.status not in ("OK", "AC", "WA"):
                 raise GenerationError(
-                    f"想定解が、{where}で失敗しました。\n{_describe(res, limits[0])}\n\n入力:\n{_preview(data)}"
+                    f"模範解答が、{where}で失敗しました。\n{_describe(res, limits[0])}\n\n入力:\n{_preview(data)}"
                 )
             _check_size(res.output, f"{where}の出力")
             accepted = res.status != "WA"
             if self.spec.mode == SPECIAL:
                 with _turn(ws):
-                    accepted = self.judge.accepts(ws, data, res.output, res.output)
+                    accepted, _ = self.judge.accepts(ws, data, res.output, res.output)
         except CheckerError as e:
             raise GenerationError(f"{where}で、{e}\n\n入力:\n{_preview(data)}") from e
         if not accepted:
-            raise GenerationError(f"判定プログラムが、{where}で想定解を不正解にしました。\n\n入力:\n{_preview(data)}")
+            raise GenerationError(f"判定プログラムが、{where}で模範解答を不正解にしました。\n\n入力:\n{_preview(data)}")
         return res.output, res.time_ms
 
     def _save(self) -> None:
-        """前回までに生成したケースと入れ替える。アップロードしたケースやサンプルは残す。"""
+        """前回までに生成したケースと入れ替える。手で追加・変更したケースやサンプルは残す。"""
         prefixes = {kind: f"{i:02}_{kind}" for i, kind in enumerate(KINDS, 1)}
         with SessionLocal() as db:
             old = db.execute(delete(Testcase).where(Testcase.problem_id == self.problem.id, Testcase.generated))
             self.job.replaced = old.rowcount
             taken = set(db.scalars(select(Testcase.name).where(Testcase.problem_id == self.problem.id)))
             for case in self.job.cases:
+                output = case.output_path.read_bytes()
+                if not output and self.spec.mode != INTERACTIVE:
+                    output = b"\n"  # 長さ 0 だと、まだ登録していないことになる
                 no = case.no
                 while (name := f"{prefixes[case.kind]}_{no:02}") in taken:
                     no += 1
@@ -281,8 +284,11 @@ class _Generation:
                 case.name = name
                 db.execute(insert(Testcase).values(  # 大きいことがあるので、1 つずつ読んで書き込む
                     problem_id=self.problem.id, name=name, is_sample=False, generated=True,
-                    input_data=case.input_path.read_bytes(), output_data=case.output_path.read_bytes(),
+                    input_data=case.input_path.read_bytes(), output_data=output, note="",
                 ))
+            # ケースが変わったので、AC チェックを未チェックに戻す
+            unchecked = update(Problem).where(Problem.id == self.problem.id).values(solution_status="", solution_result=None)
+            db.execute(unchecked)
             db.commit()
 
 

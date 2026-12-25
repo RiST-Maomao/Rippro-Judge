@@ -11,7 +11,7 @@ from app.judge.worker import claim_next
 from app.main import app
 from app.models import AC, IE, WA, WJ, Clarification, Contest, Problem, ProblemAsset, Submission, Team, Testcase
 from app.timeutil import to_epoch_ms, to_input_value, utcnow
-from test_app import PNG_1PX, admin, create_team, new_contest, new_problem, submit, user_client  # noqa: F401
+from test_app import PNG_1PX, admin, case, create_team, new_contest, new_problem, submit, user_client  # noqa: F401
 
 
 NOW = utcnow()  # 経過時間を正確に確かめられるよう、時刻は全てここからの分で指定する
@@ -246,8 +246,8 @@ def test_editorial_is_hidden_until_the_end(admin):
     cid = new_contest(admin, "解説のコンテスト")
     pid = new_problem(admin, cid, "A", "解説のある問題", statement="![図](fig.png)", editorial="**貪欲法** で解けます。\n\n![](hint.png)")
     plain = new_problem(admin, cid, "B", "解説のない問題")
-    admin.post(f"/admin/problems/{pid}/assets", files=[
-        ("files", (name, PNG_1PX, "image/png")) for name in ("fig.png", "hint.png")
+    admin.post(f"/admin/problems/{pid}", files=[
+        ("images", (name, PNG_1PX, "image/png")) for name in ("fig.png", "hint.png")
     ])
     reader = user_client("reader@example.com", "Reader")
     url = f"/problems/{pid}/editorial"
@@ -290,12 +290,12 @@ def test_contest_settings_are_saved(admin):
     cid = new_contest(admin, "設定のコンテスト")
     start = utcnow()
     form = {"name": "設定のコンテスト", "start_at": to_input_value(start), "end_at": to_input_value(start + timedelta(hours=2)),
-            "visible": "on", "registration_open": "on", "penalty_minutes": "5",
+            "registration_open": "on", "penalty_minutes": "5",
             "freeze_minutes": "30", "max_team_size": "3", "practice_open": "on"}
     assert "凍結されません" not in admin.post(f"/admin/contests/{cid}", data=form).text
     with SessionLocal() as db:
         c = db.get(Contest, cid)
-        assert (c.freeze_minutes, c.max_team_size, c.practice_open) == (30, 3, True)
+        assert (c.freeze_minutes, c.max_team_size, c.practice_open, c.visible) == (30, 3, True, True)  # 公開したまま
     page = admin.get(f"/contests/{cid}").text
     assert "30 分前から順位表を凍結" in page and "最大 3 人" not in page  # 人数はログインしている人の案内に出る
     assert "順位表は凍結されません" in admin.post(f"/admin/contests/{cid}", data=form | {"end_at": ""}).text
@@ -303,13 +303,16 @@ def test_contest_settings_are_saved(admin):
 
 def test_copy_problem_to_another_contest(admin):
     src, dst = new_contest(admin, "コピー元"), new_contest(admin, "コピー先")
-    pid = new_problem(admin, src, "C", "使い回す問題", statement="本文 ![](fig.png)", editorial="解説文", points="300",
-                      judge_mode="float", float_tolerance="1e-9")
-    admin.post(f"/admin/problems/{pid}/samples", data={"input_text": "1", "output_text": "2"})
-    admin.post(f"/admin/problems/{pid}/testcases", files=[
-        ("files", ("big.in", b"\x00\xff7 8\n")), ("files", ("big.out", b"15\n")),
-    ])
-    admin.post(f"/admin/problems/{pid}/assets", files=[("files", ("fig.png", PNG_1PX, "image/png"))])
+    pid = new_problem(admin, src, "C", "使い回す問題", statement="本文 ![](fig.png)", constraints="$N \\le 5$",
+                      editorial="解説文", points="300", judge_mode="float", float_tolerance="1e-9",
+                      solution_language="python", solution_source="print(2)", generator_source="print(num(1, 5))",
+                      **case(1, "sample1", "1", "2", kind="sample", note="説明"), **case(2, "big", "", "15"))
+    with SessionLocal() as db:
+        big = db.scalars(select(Testcase).where(Testcase.problem_id == pid, Testcase.name == "big")).one()
+        big.input_data, big.generated = b"\x00\xff7 8\n", True
+        db.get(Problem, pid).solution_status, db.get(Problem, pid).solution_result = AC, {"total": 2}
+        db.commit()
+    admin.post(f"/admin/problems/{pid}", files=[("images", ("fig.png", PNG_1PX, "image/png"))])
     assert "コピー先" in admin.get(f"/admin/problems/{pid}").text
 
     r = admin.post(f"/admin/problems/{pid}/copy", data={"contest_id": str(dst)})
@@ -318,10 +321,12 @@ def test_copy_problem_to_another_contest(admin):
         old = db.get(Problem, pid)
         new = db.scalars(select(Problem).where(Problem.contest_id == dst)).one()
         assert str(r.url).endswith(f"/admin/problems/{new.id}")
-        skip = {"id", "contest_id"}
+        assert (old.solution_status, new.solution_status, new.solution_result) == (AC, "", None)  # AC チェックはやり直す
+        skip = {"id", "contest_id", "solution_status", "solution_result"}
         for column in Problem.__table__.columns.keys():  # 列を増やしたときのコピー漏れにも気付けるように全列を比べる
             assert column in skip or getattr(new, column) == getattr(old, column), column
-        cases = lambda p: {c.name: (c.input_data, c.output_data, c.is_sample) for c in p.testcases}  # noqa: E731
+        columns = [k for k in Testcase.__table__.columns.keys() if k not in ("id", "problem_id")]
+        cases = lambda p: sorted([getattr(c, k) for k in columns] for c in p.testcases)  # noqa: E731
         assert cases(new) == cases(old) and len(cases(old)) == 2
         assert [(a.name, a.content_type, a.data) for a in new.assets] == [("fig.png", "image/png", PNG_1PX)]
         new_id = new.id

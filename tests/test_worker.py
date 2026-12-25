@@ -160,6 +160,7 @@ def test_rest_is_dropped_when_submission_changes(monkeypatch, change):
 
 
 def test_deleted_cases_are_skipped(monkeypatch):
+    """残りのケースが途中で削除されたら、判定はそのままで、今あるケースだけを後で実行する。"""
     sid, pid = new_submission([0, 1, 1])
 
     def delete_case():
@@ -170,7 +171,27 @@ def test_deleted_cases_are_skipped(monkeypatch):
 
     monkeypatch.setattr(judge, "_has_waiting", delete_case)
     judge.judge_submission(sid)
-    assert state(sid) == (WA, [WA, AC], 0)
+    assert state(sid) == (WA, [WA], 2)
+    assert judge.run_next() and state(sid) == (WA, [WA, AC], 0)
+    assert not judge.run_next()
+
+
+def test_solution_is_checked_between_verdicts_and_the_rest():
+    """優先する順: 提出の判定 → AC チェック → 判定が決まった提出の残りのケース。"""
+    sid, pid = new_submission([0, 1])
+    with SessionLocal() as db:
+        problem = db.get(Problem, pid)
+        problem.solution_language, problem.solution_source, problem.solution_status = "python", "print(1)", WJ
+        db.commit()
+
+    def progress():
+        with SessionLocal() as db:
+            return state(sid), db.get(Problem, pid).solution_status
+
+    assert judge.run_next() and progress() == ((WA, [WA], 1), WJ)
+    assert judge.run_next() and progress() == ((WA, [WA], 1), AC)
+    assert judge.run_next() and progress() == ((WA, [WA, AC], 0), AC)
+    assert not judge.run_next()
 
 
 # 入力が 2 のケースでだけ異常終了する判定プログラム

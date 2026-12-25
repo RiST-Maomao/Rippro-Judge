@@ -21,7 +21,7 @@ class TestCaseResult:
     input: str
     expected: str | None  # 自由入力のときは None
     output: str
-    verdict: str  # AC / WA / RE / TLE / MLE（自由入力で正常終了したら OK）
+    verdict: str  # AC / WA / RE / TLE / MLE / IE（判定できない）。自由入力で正常終了したら OK
     time_ms: int
     memory_kb: int
     dialog: str | None = None  # インタラクティブ問題のやりとり（このとき expected は None）
@@ -34,9 +34,20 @@ class TestOutcome:
     results: list[TestCaseResult] = field(default_factory=list)
 
 
-def _text(data: bytes) -> str:
+def display_text(data: bytes) -> str:
+    """画面に出すための文字列。長ければ途中で切る。"""
     s = data[:OUTPUT_DISPLAY_LIMIT].decode("utf-8", errors="replace")
     return s + ("\n...(省略)" if len(data) > OUTPUT_DISPLAY_LIMIT else "")
+
+
+def _verdict(judge: Judge | None, ws: Workspace, input_data: bytes, output: bytes, expected: bytes) -> str:
+    if judge is None:
+        return "IE"
+    try:
+        ok, _ = judge.accepts(ws, input_data, output, expected)
+    except CheckerError:
+        return "IE"
+    return "AC" if ok else "WA"
 
 
 def run_tests(
@@ -60,6 +71,7 @@ def run_tests(
         except CheckerError:
             if interactive:
                 raise
+            # 判定できないケースは IE にして出力だけ見せる
     with Workspace() as ws:
         ws.write_source(lang.source_name, source)
         message = ""
@@ -69,21 +81,20 @@ def run_tests(
                 return TestOutcome(compile_ok=False, compile_message=message)
         outcome = TestOutcome(compile_ok=True, compile_message=message)
         for name, input_data, expected in cases:
-            res = None
-            if expected is not None and judge is not None:
-                try:
-                    res = judge.run(ws, lang, input_data, expected, time_limit_ms, memory_limit_mb, record=True)
-                except CheckerError:
-                    if interactive:
-                        raise
-            if res is None:
+            if interactive and expected is not None:
+                res = judge.run(ws, lang, input_data, expected, time_limit_ms, memory_limit_mb, record=True)
+                verdict = res.status
+            else:
                 res = execute(ws, lang, input_data, time_limit_ms, memory_limit_mb)
+                verdict = res.status
+                if verdict == "OK" and expected is not None:
+                    verdict = _verdict(judge, ws, input_data, res.output, expected)
             outcome.results.append(TestCaseResult(
                 name=name,
-                input=_text(input_data),
-                expected=_text(expected) if expected is not None and not interactive else None,
-                output=_text(res.output),
-                verdict=res.status,
+                input=display_text(input_data),
+                expected=display_text(expected) if expected is not None and not interactive else None,
+                output=display_text(res.output),
+                verdict=verdict,
                 time_ms=res.time_ms,
                 memory_kb=res.memory_kb,
                 dialog=res.dialog,

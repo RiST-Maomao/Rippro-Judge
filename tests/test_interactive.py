@@ -10,9 +10,9 @@ from app.db import SessionLocal
 from app.judge.checker import INTERACTIVE, CheckerError, JudgeSpec
 from app.judge.codetest import run_tests
 from app.judge.languages import LANGUAGES
-from app.judge.worker import judge_source, judge_submission, worker
-from app.models import Submission, Testcase
-from test_app import admin, create_team, new_contest, new_problem, submit, user_client  # noqa: F401
+from app.judge.worker import check_solution, judge_source, judge_submission, worker
+from app.models import AC, JUDGING, WA, Problem, Submission
+from test_app import admin, case, create_team, new_contest, new_problem, submit, user_client  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32" or shutil.which("g++") is None or shutil.which("python3") is None,
@@ -189,13 +189,29 @@ def test_interactive_problem_from_creation_to_result(admin, monkeypatch):  # noq
     r = admin.post(f"/admin/contests/{cid}/problems/new", data={**form, "interactor_source": "int main( {"})
     assert "判定プログラムのコンパイルに失敗しました" in r.text
     pid = int(str(r.url).rsplit("/", 1)[1])
-    r = admin.post(f"/admin/problems/{pid}", data=form)
-    assert "判定プログラムのコンパイルに成功しました" in r.text
 
-    # 出力ファイル・サンプルの出力は省略できる
-    r = admin.post(f"/admin/problems/{pid}/testcases", files=[("files", ("1.in", b"777\n")), ("files", ("2.in", b"1000\n"))])
-    assert "2 個のテストケースを登録しました" in r.text and "ファイルがありません" not in r.text
-    admin.post(f"/admin/problems/{pid}/samples", data={"input_text": "5"})
+    # 出力は、サンプルも含めて省略できる
+    cases = {**case(1, "1", "777"), **case(2, "2", "1000"), **case(3, "sample1", "5", kind="sample")}
+    r = admin.post(f"/admin/problems/{pid}", data={**form, **cases})
+    assert "判定プログラムのコンパイルに成功しました" in r.text and "テストケースを 2 件追加しました" in r.text
+    assert "出力が空" not in r.text
+
+    # AC チェックで正解にならなかったら、そのケースのやりとりを作問者に見せる
+    def check(source):
+        solution = {"solution_language": "python", "solution_source": source, "check": "1"}
+        assert "ACチェック中" in admin.post(f"/admin/problems/{pid}", data=solution).text
+        with SessionLocal() as db:
+            db.get(Problem, pid).solution_status = JUDGING
+            db.commit()
+        check_solution(pid)
+        with SessionLocal() as db:
+            return db.get(Problem, pid).solution_status, admin.get(f"/admin/problems/{pid}/check").text
+
+    status, page = check("print('! 777')")
+    assert status == WA and "3 件中 2 件目の「2.txt」" in page and "&gt; ! 777\n判定: wrong number" in page
+    assert "登録されている出力" not in page
+    status, page = check(SOLVE_PY)
+    assert status == AC and "3 件すべて正解しました" in page
 
     user = user_client("interactive@example.com", "対話する人")
     create_team(user, cid, "対話チーム")
@@ -221,9 +237,8 @@ def test_interactive_problem_from_creation_to_result(admin, monkeypatch):  # noq
     r = admin.post("/api/test", json={"problem_id": pid, "language": "python", "source": SOLVE_PY})
     assert "終了コード 5" in r.json()["message"]  # 作問者には見せる
 
-    # ほかの判定方法では、これまで通り出力ファイルが必要
+    # ほかの判定方法では出力が要る。サンプルは出力が無いと保存できず、ほかのケースは保存して知らせる
+    r = admin.post(f"/admin/problems/{pid}", data={"judge_mode": "exact"})
+    assert "出力が空のサンプルがあります（sample1.txt）" in r.text
     other = new_problem(admin, cid, "B")
-    r = admin.post(f"/admin/problems/{other}/testcases", files=[("files", ("1.in", b"1\n"))])
-    assert "ケース 1 の出力ファイルがありません" in r.text
-    with SessionLocal() as db:
-        assert db.scalars(select(Testcase.id).where(Testcase.problem_id == other)).all() == []
+    assert "出力が空のテストケースがあります（1.txt）" in admin.post(f"/admin/problems/{other}", data=case(1, "1", "1")).text

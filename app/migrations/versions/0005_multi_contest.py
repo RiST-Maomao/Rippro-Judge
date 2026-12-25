@@ -34,7 +34,7 @@ def _default_contest_id(conn) -> int | None:
     if not has_data:
         return None
     conn.execute(sa.text(
-        "INSERT INTO contest (name, registration_open, penalty_minutes) VALUES ('Rippro コンテスト', :t, 5)"
+        "INSERT INTO contest (name, registration_open, penalty_minutes) VALUES ('RiPPro コンテスト', :t, 5)"
     ), {"t": True})
     return conn.execute(sa.text("SELECT min(id) FROM contest")).scalar()
 

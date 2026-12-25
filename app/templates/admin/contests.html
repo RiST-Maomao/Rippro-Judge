@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import contest_check_badge %}
 {% block title %}管理{% endblock %}
 {% block content %}
 <h1>管理</h1>
@@ -11,8 +12,9 @@
   <h2>コンテスト</h2>
   <p class="muted small">複数のコンテストを同時に開催できます。問題・チーム・順位表はコンテストごとに分かれ、アカウントは共通です。</p>
   {% if contests %}
+  <div class="scroll-x">
   <table class="table">
-    <thead><tr><th>コンテスト</th><th>状態</th><th>開始</th><th>終了</th><th class="num">問題</th><th class="num">チーム</th><th></th></tr></thead>
+    <thead><tr><th>コンテスト</th><th>状態</th><th>開始</th><th>終了</th><th>問題</th><th class="num">チーム</th><th></th></tr></thead>
     <tbody>
     {% for c in contests %}
       <tr>
@@ -22,13 +24,14 @@
           {% if unanswered.get(c.id) %}<br><a class="small danger" href="/admin/contests/{{ c.id }}/clarifications">未回答の質問 {{ unanswered[c.id] }} 件</a>{% endif %}</td>
         <td>{{ c.start_at|jst("%Y-%m-%d %H:%M") or "未定" }}</td>
         <td>{{ c.end_at|jst("%Y-%m-%d %H:%M") or "—" }}</td>
-        <td class="num">{{ problem_counts.get(c.id, 0) }}</td>
+        <td>{{ contest_check_badge(problem_counts.get(c.id)) }}</td>
         <td class="num">{{ team_counts.get(c.id, 0) }}</td>
         <td><a href="/admin/contests/{{ c.id }}">設定・問題</a> · <a href="/contests/{{ c.id }}">参加者画面</a></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  </div>
   {% else %}
   <p class="muted">コンテストがまだありません。</p>
   {% endif %}
@@ -37,6 +40,6 @@
     <input name="name" maxlength="200" placeholder="新しいコンテストの名前（例: 第 1 回 部内コンテスト）" required>
     <button class="btn" type="submit">コンテストを作成</button>
   </form>
-  <p class="muted small">作成したコンテストは非公開で始まります。時刻と問題を設定したら「参加者に公開する」にチェックを入れてください。</p>
+  <p class="muted small">作成したコンテストは非公開で始まります。時刻と問題を設定し、すべての問題のACチェックを済ませたら、「設定・問題」の画面で「公開する」を押してください。</p>
 </section>
 {% endblock %}

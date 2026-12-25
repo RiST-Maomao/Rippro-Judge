@@ -8,7 +8,7 @@
 </div>
 <h1><span class="label">{{ problem.label }}</span> {{ problem.title }} の解説</h1>
 {% if is_admin and phase != "ended" %}<p class="flash flash-warn">この解説は、コンテストが終了するまで参加者には表示されません。</p>{% endif %}
-<article class="card statement" data-math>
+<article class="card statement">
   {{ problem.editorial|statement("/problems/%d/assets/"|format(problem.id)) }}
 </article>
 {% endblock %}

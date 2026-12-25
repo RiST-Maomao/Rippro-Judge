@@ -5,7 +5,7 @@
     提出プログラムの標準出力     → 判定プログラムの標準入力
     判定プログラムの標準出力     → 提出プログラムの標準入力
 
-判定プログラムは testlib の interactor と同じ形式で、`interactor 入力 出力 想定解` と実行する。
+判定プログラムは testlib の interactor と同じ形式で、`interactor 入力 出力 登録した出力` と実行する。
 終了コード 0 なら AC、1・2 なら WA。提出プログラムが先に時間切れや異常終了になったら、TLE や RE にする。
 
 どちらが先に終わるかは問題や提出によって違う。パイプの両端をこのプログラムでも開いておき、
@@ -184,6 +184,7 @@ def interact(
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(io, ignore_errors=True)
 
+    res.message = message
     if dialog is not None:
         res.dialog = "\n".join(filter(None, [dialog.text(), message and f"判定: {message}"]))
     if not finished:

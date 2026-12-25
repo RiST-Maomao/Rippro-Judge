@@ -13,8 +13,8 @@ from app.db import SessionLocal
 from app.judge import gen_runner, generate
 from app.judge.scheduler import cpu_lock
 from app.main import app
-from app.models import Problem, Submission, Team, Testcase
-from test_app import admin, new_contest, new_problem  # noqa: F401
+from app.models import AC, Problem, Submission, Team, Testcase
+from test_app import admin, case, new_contest, new_problem  # noqa: F401
 from test_interactive import INTERACTOR, SOLVE_PY
 
 needs_linux = pytest.mark.skipif(
@@ -149,6 +149,17 @@ def cases_of(pid) -> dict[str, tuple[bytes, bytes, bool]]:
         return {c.name: (c.input_data, c.output_data, c.generated) for c in rows}
 
 
+def set_checked(pid) -> None:
+    with SessionLocal() as db:
+        db.get(Problem, pid).solution_status = AC
+        db.commit()
+
+
+def is_checked(pid) -> bool:
+    with SessionLocal() as db:
+        return db.get(Problem, pid).solution_status == AC
+
+
 @needs_linux
 def test_generate_and_replace(admin, pid):  # noqa: F811
     page = post(admin, pid, "trial")
@@ -165,15 +176,17 @@ def test_generate_and_replace(admin, pid):  # noqa: F811
         assert int(out) == sum(map(int, data.split()[1:]))
     assert "生成</span>" in admin.get(f"/admin/problems/{pid}").text
 
-    # アップロードしたケース・サンプルにしたケースは残り、残りの生成したケースだけが入れ替わる
-    admin.post(f"/admin/problems/{pid}/testcases", files=[("files", ("hand.in", b"1\n5\n")), ("files", ("hand.out", b"5\n"))])
-    admin.post(f"/admin/problems/{pid}/testcases", files=[
-        ("files", ("05_max_01.in", b"1\n7\n")), ("files", ("05_max_01.out", b"7\n"))])
+    # 手で追加・変更したケースとサンプルにしたケースは残り、残りの生成したケースだけが入れ替わる
     with SessionLocal() as db:
-        sample = db.scalars(select(Testcase.id).where(Testcase.problem_id == pid, Testcase.name == "02_small_01")).one()
-    admin.post(f"/admin/problems/{pid}/testcases/{sample}/toggle_sample")
+        ids = dict(db.execute(select(Testcase.name, Testcase.id).where(Testcase.problem_id == pid)).tuples().all())
+    changed = f"case-{ids['05_max_01']}"
+    admin.post(f"/admin/problems/{pid}", data={
+        **case(1, "hand", "1\n5", "5"), f"{changed}-input": "1\n7", f"{changed}-output": "7", "make_sample": ids["02_small_01"],
+    })
+    set_checked(pid)
     page = post(admin, pid, counts={"min": 0, "small": 1, "random": 0, "edge": 0, "max": 1, "large": 0})
     assert "2 件を登録しました" in page and "前に生成した 6 件と入れ替えました" in page
+    assert "「保存してACチェック」を押してください" in page and not is_checked(pid)  # ケースが変わったので、AC チェックは外れる
     after = cases_of(pid)
     assert {name: c[2] for name, c in after.items()} == {
         "02_small_01": False, "02_small_02": True, "05_max_01": False, "05_max_02": True, "hand": False,
@@ -190,6 +203,24 @@ def test_generate_and_replace(admin, pid):  # noqa: F811
 
 
 @needs_linux
+def test_trial_keeps_the_ac_check_unless_the_solution_changes(admin, pid):  # noqa: F811
+    post(admin, pid)
+    set_checked(pid)
+    post(admin, pid, "trial")
+    assert is_checked(pid)
+    post(admin, pid, "trial", solution_source=SUM_SOLUTION + "  # 変えた")
+    assert not is_checked(pid)
+
+
+@needs_linux
+def test_empty_output_counts_as_registered(admin, pid):  # noqa: F811
+    """何も出力しないのが正しいケースを、「出力がまだ登録されていない」ケースと区別する。"""
+    post(admin, pid, counts={"min": 1}, solution_source="pass")
+    assert [c[1] for c in cases_of(pid).values()] == [b"\n"]
+    assert "出力が空" not in admin.post(f"/admin/problems/{pid}", data={"points": "200"}).text
+
+
+@needs_linux
 def test_same_inputs_are_registered_once(admin, pid):  # noqa: F811
     page = post(admin, pid, generator_source="print(num(1, 2))", solution_source="print(input())")
     assert "2 件を登録しました" in page and "同じ入力になった 6 件は省きました" in page
@@ -202,13 +233,14 @@ def test_same_inputs_are_registered_once(admin, pid):  # noqa: F811
     ({"generator_source": "print('a'"}, ["1 行目", "SyntaxError"]),
     ({"generator_source": "pass"}, ["何も出力しませんでした"]),
     ({"generator_source": "while True: pass"}, ["「最小」の 1 個目", "TLE"]),
-    ({"solution_source": "int main( {", "solution_language": "cpp"}, ["想定解のコンパイルに失敗しました", "error"]),
-    ({"solution_source": "print(1 // (int(input()) - 1))"}, ["想定解が、「最小」の 1 個目で失敗しました", "ZeroDivisionError"]),
+    ({"solution_source": "int main( {", "solution_language": "cpp"}, ["模範解答のコンパイルに失敗しました", "error"]),
+    ({"solution_source": "print(1 // (int(input()) - 1))"}, ["模範解答が、「最小」の 1 個目で失敗しました", "ZeroDivisionError"]),
 ])
 def test_failures_are_explained_and_nothing_changes(admin, pid, monkeypatch, data, messages):  # noqa: F811
     monkeypatch.setattr(generate, "GENERATOR_TIME_LIMIT_MS", 1000)
-    admin.post(f"/admin/problems/{pid}/samples", data={"input_text": "1\n1", "output_text": "1"})
+    admin.post(f"/admin/problems/{pid}", data=case(1, "sample1", "1\n1", "1", kind="sample"))
     before = cases_of(pid)
+    assert list(before) == ["sample1"]
     page = post(admin, pid, **data).replace("&#39;", "'")
     for message in [*messages, "何も登録していません"]:
         assert message in page
@@ -220,7 +252,7 @@ def test_failures_are_explained_and_nothing_changes(admin, pid, monkeypatch, dat
 
 @needs_linux
 def test_generate_with_a_checker(admin, pid):  # noqa: F811
-    """特別ジャッジの問題では、判定プログラムが想定解を正解にするかも確かめる。"""
+    """特別ジャッジの問題では、判定プログラムが模範解答を正解にするかも確かめる。"""
     def use_checker(limit):
         source = "#include <cstdio>\nint main(int, char** v) { int x; fscanf(fopen(v[2], \"r\"), \"%d\", &x); return x > " + str(limit) + "; }"
         with SessionLocal() as db:
@@ -231,7 +263,7 @@ def test_generate_with_a_checker(admin, pid):  # noqa: F811
     use_checker(10**6)
     assert "8 件を登録しました" in post(admin, pid)
     use_checker(1)
-    assert "判定プログラムが、「小さいランダム」の 1 個目で想定解を不正解にしました" in post(admin, pid)
+    assert "判定プログラムが、「小さいランダム」の 1 個目で模範解答を不正解にしました" in post(admin, pid)
 
 
 @needs_linux
@@ -246,7 +278,7 @@ def test_generate_for_an_interactive_problem(admin, pid):  # noqa: F811
     assert {c[1] for c in cases_of(pid).values()} == {b""}
     assert "5 件を登録しました" in post(admin, pid, counts=counts, **secret, solution_source=SOLVE_PY)
     page = post(admin, pid, counts=counts, **secret, solution_source="print('! 1')")
-    assert "想定解を不正解にしました" in page and len(cases_of(pid)) == 5
+    assert "模範解答を不正解にしました" in page and len(cases_of(pid)) == 5
 
 
 def test_only_admins_can_generate(pid):
@@ -264,7 +296,7 @@ def test_form_errors(admin, pid, monkeypatch):  # noqa: F811
     assert "入力を作るコードを書いてください" in post(admin, pid, generator_source=" ")
     assert "1 種類につき 0〜20 件" in post(admin, pid, count_min="21")
     assert "1 件以上" in post(admin, pid, counts=dict.fromkeys(COUNTS, 0))
-    assert "想定解を入力してください" in post(admin, pid, solution_source="")
+    assert "模範解答を入力してください" in post(admin, pid, solution_source="")
     assert "コードが大きすぎます" in post(admin, pid, generator_source="#" * 70000)
     assert "ほかのテストケースを生成しています" in post(admin, pid)
 
@@ -291,7 +323,7 @@ def test_generation_leaves_room_for_syntax_checks(admin, pid, monkeypatch):  # n
     monkeypatch.setattr(generate, "MAX_PAUSE_SEC", 0.01)
     monkeypatch.setattr(generate.time, "sleep", lambda sec, sleep=time.sleep: (pauses.append((sec, cpu_lock._busy)), sleep(sec)))
     post(admin, pid, "trial")
-    assert pauses.count((0.01, False)) == 4  # 2 ケース × （入力を作る・想定解を実行する）
+    assert pauses.count((0.01, False)) == 4  # 2 ケース × （入力を作る・模範解答を実行する）
 
 
 @needs_linux

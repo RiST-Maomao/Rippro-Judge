@@ -17,3 +17,26 @@
   {% if caller %}{{ caller() }}{% endif %}
 </article>
 {%- endmacro %}
+
+{# 実行時間制限。いつもと違う値は、見落とさないように太字にする #}
+{% macro time_limit(problem) %}
+{%- set text = "%g sec"|format(problem.time_limit_ms / 1000) %}
+{%- if problem.time_limit_ms == DEFAULT_TIME_LIMIT_MS %}{{ text }}{% else %}<strong>{{ text }}</strong>{% endif %}
+{%- endmacro %}
+
+{# 模範解答による AC チェックの状態（管理者用） #}
+{% macro check_badge(problem) -%}
+{% set status = problem.solution_status %}
+{%- if status == "AC" %}<span class="badge badge-on">ACチェック済み</span>
+{%- elif status in PENDING_STATUSES %}<span class="badge">ACチェック中…</span>
+{%- elif status %}<span class="badge badge-ng">ACチェック失敗（{{ status }}）</span>
+{%- else %}<span class="badge">ACチェック未完了</span>{% endif %}
+{%- endmacro %}
+
+{# コンテストの全問が AC チェック済みか（管理者用）。counts は count_problems の (問題数, チェック済みの数) #}
+{% macro contest_check_badge(counts) -%}
+{% set total, checked = counts or (0, 0) %}
+{%- if not total %}<span class="badge">問題 0 問</span>
+{%- elif checked == total %}<span class="badge badge-on">全 {{ total }} 問 ACチェック済み</span>
+{%- else %}<span class="badge badge-ng">ACチェック {{ checked }} / {{ total }} 問</span>{% endif %}
+{%- endmacro %}

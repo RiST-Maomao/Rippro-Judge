@@ -25,8 +25,9 @@
     try {
       let text;
       if (btn.dataset.copyUrl) {
+        btn.textContent = "コピー中…"; // 大きいと少し時間がかかる
         const res = await fetch(btn.dataset.copyUrl);
-        if (!res.ok) throw new Error(res.status);
+        if (!res.ok || res.redirected) throw new Error(res.status); // ログインが切れていると、ログイン画面が返ってくる
         text = await res.text();
       } else {
         text = document.getElementById(btn.dataset.copyTarget).textContent;

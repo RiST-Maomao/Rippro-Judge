@@ -8,14 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, func, select
 
 from app import routes
 from app.auth import verify_password
 from app.db import SessionLocal, engine
 from app.main import app
-from app.models import Testcase
-from test_app import PNG_1PX, create_team, new_contest, new_problem, submit
+from app.models import ProblemAsset, Testcase
+from test_app import PNG_1PX, case, create_team, new_contest, new_problem, submit
 
 # 「pass1234」で登録したときに DB に入る値。計算のしかたが変わると、登録済みの人がログインできなくなる
 STORED_PASSWORD = (
@@ -37,14 +37,11 @@ def site():
 
 
 def send(client, pid, kind, name="1"):
-    """提出か、テストケース・画像のアップロードを 1 件送る。"""
+    """提出か、テストケース・画像の追加を 1 件送る。"""
     if kind == "submit":
         return submit(client, pid)
-    files = {
-        "testcases": [(f"{name}.in", b"1\n"), (f"{name}.out", b"1\n")],
-        "assets": [(f"{name}.png", PNG_1PX)],
-    }[kind]
-    return client.post(f"/admin/problems/{pid}/{kind}", files=[("files", f) for f in files])
+    content = {"data": case(1, name, "1", "1")} if kind == "case" else {"files": [("images", (f"{name}.png", PNG_1PX, "image/png"))]}
+    return client.post(f"/admin/problems/{pid}", headers={"Accept": "application/json"}, **content)
 
 
 def test_every_route_is_a_plain_function():
@@ -55,7 +52,7 @@ def test_every_route_is_a_plain_function():
     assert [name for name, f in endpoints.items() if inspect.iscoroutinefunction(f)] == []
 
 
-@pytest.mark.parametrize("kind", ["submit", "testcases", "assets"])
+@pytest.mark.parametrize("kind", ["submit", "case", "image"])
 def test_site_responds_while_a_request_waits_for_db(site, kind):
     client, pid = site
     waiting, release, timed_out = threading.Event(), threading.Event(), []
@@ -79,9 +76,12 @@ def test_site_responds_while_a_request_waits_for_db(site, kind):
     assert not timed_out
 
 
-@pytest.mark.parametrize("kind", ["testcases", "assets"])
-def test_uploading_twice_at_once_does_not_fail(site, kind):
-    """アップロードの二度押しで、同じ名前の登録が重なっても失敗しない。"""
+@pytest.mark.parametrize("kind,model,statuses", [
+    ("case", Testcase, [200, 400]),  # 後のほうは、テスト名が重複していると知らせる
+    ("image", ProblemAsset, [200, 200]),  # 同じ名前の画像は差し替える
+])
+def test_saving_twice_at_once_does_not_fail(site, kind, model, statuses):
+    """同じ名前の登録が同時に重なっても、サーバーエラーにならず、1 件だけ登録される。"""
     client, pid = site
     both = threading.Barrier(2)
 
@@ -97,34 +97,41 @@ def test_uploading_twice_at_once_does_not_fail(site, kind):
             responses = list(pool.map(lambda _: send(client, pid, kind, "twice"), range(2)))
     finally:
         event.remove(SessionLocal, "before_flush", before_save)
-    assert [r.status_code for r in responses] == [200, 200]
+    assert sorted(r.status_code for r in responses) == statuses
+    with SessionLocal() as db:
+        saved = select(func.count()).select_from(model).where(model.problem_id == pid, model.name.like("twice%"))
+        assert db.scalar(saved) == 1
 
 
 def test_pages_do_not_load_hidden_test_cases(site):
     """サンプル以外のケースは大きいことがある。画面を開くたびに中身を読み込むと、人数分のメモリが要る。"""
     client, _ = site
-    pid = new_problem(client, new_contest(client, "大きいケースのコンテスト"), "A")
-    client.post(f"/admin/problems/{pid}/samples", data={"input_text": "sample-in", "output_text": "sample-out"})
-    client.post(f"/admin/problems/{pid}/testcases", files=[
-        ("files", ("big.in", b"9" * 54321 + b"\n")), ("files", ("big.out", b"8" * 43210 + b"\n"))])
+    pid = new_problem(
+        client, new_contest(client, "大きいケースのコンテスト"), "A",
+        **case(1, "sample1", "sample-in", "sample-out", kind="sample"), **case(2, "big", "9" * 54321, "8" * 43210),
+    )
+    with SessionLocal() as db:
+        big = db.scalars(select(Testcase.id).where(Testcase.problem_id == pid, Testcase.name == "big")).one()
     loaded = []
 
-    def record(target, context, attrs):
-        if attrs and "input_data" in attrs:
+    def record(target, *_):
+        if "input_data" in target.__dict__:
             loaded.append(target.name)
 
-    event.listen(Testcase, "refresh", record)
+    for when in ("load", "refresh"):  # 最初に読み込んだときと、後から中身を読み込んだとき
+        event.listen(Testcase, when, record)
     try:
         page = client.get(f"/problems/{pid}").text
         assert "sample-in" in page and "sample-out" in page and "99999" not in page
         page = client.get(f"/admin/problems/{pid}").text
-        assert "54322 B" in page and "43211 B" in page and "sample-in" in page
+        assert 'data-input-size="54322" data-output-size="43211"' in page and "sample-in" in page and "99999" not in page
         client.get(f"/admin/problems/{pid}/generate")
-        client.post(f"/admin/problems/{pid}/testcases", files=[("files", ("big.in", b"1\n")), ("files", ("big.out", b"2\n"))])
+        client.post(f"/admin/problems/{pid}", data={f"case-{big}-input": "1", f"case-{big}-output": "2"})
     finally:
-        event.remove(Testcase, "refresh", record)
+        for when in ("load", "refresh"):
+            event.remove(Testcase, when, record)
     assert set(loaded) == {"sample1"}
-    assert "2 B" in client.get(f"/admin/problems/{pid}").text
+    assert 'data-input-size="2" data-output-size="2"' in client.get(f"/admin/problems/{pid}").text
 
 
 def test_passwords_are_checked_on_few_threads(monkeypatch):
