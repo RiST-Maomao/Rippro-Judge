@@ -551,8 +551,8 @@ def test_special_judge_checks_samples_on_save(admin, monkeypatch):
     assert len(checked) == 2
 
 
-def test_special_judge_keeps_unused_outputs(admin, monkeypatch):
-    """特別ジャッジではサンプル以外の出力が要らない。すでにある出力は、判定方法を戻せるように残す。"""
+def test_special_judge_outputs_are_optional(admin, monkeypatch):
+    """特別ジャッジでは、サンプル以外の出力を省略できる。すでにある出力は残る（判定プログラムが読める）。"""
     monkeypatch.setattr("app.routes.admin.rejected_samples", lambda source, samples: [])
     cid = new_contest(admin, "特別ジャッジの出力", visible=False)
     pid = new_problem(admin, cid, "A", **case(1, "sample1", "1", "1", kind="sample"), **case(2, "a", "2", "20"))

@@ -443,10 +443,8 @@
   const isSpecial = () => form.elements["judge_mode"].value === "special";
   const isInteractive = () => form.elements["judge_mode"].value === "interactive";
   const willBeDeleted = (card) => Boolean(card.querySelector("[name=delete_case]:checked"));
-  // 特別ジャッジでは、サンプル以外のケースの出力を使わない
-  const ignoresOutput = (card) => isSpecial() && card.matches(".case-card:not(:has([name=make_sample]:checked))");
-  // 出力が無くてもよいか（インタラクティブでは、サンプルの出力も省略できる）
-  const canOmitOutput = (card) => isInteractive() || ignoresOutput(card);
+  // 出力が無くてもよいか（特別ジャッジではサンプル以外、インタラクティブではサンプルの出力も省略できる）
+  const canOmitOutput = (card) => isInteractive() || (isSpecial() && card.matches(".case-card:not(:has([name=make_sample]:checked))"));
 
   // テストケースのカードに、入力と出力の大きさを出す（閉じたままでも、出力の入れ忘れに気付けるように）
   function describeCard(card) {
@@ -455,7 +453,7 @@
     const [input, output] = ["input", "output"].map((kind) => contentSize(card, kind));
     const optional = canOmitOutput(card);
     button.textContent = `入力 ${input ? formatSize(input) : "なし"}`
-      + (output ? `・出力 ${formatSize(output)}${ignoresOutput(card) ? "（使用しません）" : ""}` : optional ? "" : "・出力 なし");
+      + (output ? `・出力 ${formatSize(output)}` : optional ? "" : "・出力 なし");
     button.classList.toggle("danger", !output && !optional);
   }
 
@@ -827,16 +825,6 @@
     return data;
   }
 
-  // 特別ジャッジで使わない出力があるテストケースの数。保存のたびに確認しなくて済むように、
-  // 特別ジャッジに変えたときは全部、それ以外では出力を変えたものだけを数える
-  function unusedOutputs() {
-    const switched = !form.querySelector("[name=judge_mode][value=special]").defaultChecked;
-    return [...caseLists.case.list.children].filter((card) => (
-      ignoresOutput(card) && !willBeDeleted(card) && contentSize(card, "output")
-      && (switched || [...card.querySelectorAll("[data-kind=output] [name]")].some(isChanged))
-    )).length;
-  }
-
   async function save(check) {
     const body = changedData();
     if (check) body.append("check", "1");
@@ -856,8 +844,6 @@
     const images = form.querySelectorAll("[name=delete_image]:checked").length;
     const deleting = [cases && `テストケース ${cases} 件`, images && `画像 ${images} 件`].filter(Boolean).join("と");
     if (deleting && !confirm(`${deleting}を削除して保存します。よろしいですか？`)) return;
-    const unused = unusedOutputs();
-    if (unused && !confirm(`テストケース ${unused} 件に出力ファイルがありますが、特別ジャッジでは使用されません（消えずに残ります）。このまま保存してよいですか？`)) return;
 
     saving = true;
     submitButtons.forEach((button) => { button.disabled = true; });

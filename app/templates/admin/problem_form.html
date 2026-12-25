@@ -107,14 +107,15 @@ int main(int argc, char* argv[]) {
     long long s = inf.readLong();          // inf: 入力ファイル
     long long a = ouf.readLong();          // ouf: 提出者の出力
     long long b = ouf.readLong();
+    // ans: 登録した出力（必要なら ans.readLong() などで読む）
     if (a + b != s) quitf(_wa, &quot;a + b = %lld, expected %lld&quot;, a + b, s);
     quitf(_ok, &quot;correct&quot;);
 }">
 {{ problem.checker_source }}</textarea>
         </label>
         <p class="muted small">
-          <code>checker 入力 提出者の出力 空のファイル</code> の形で実行され、終了コード 0 なら AC、1 か 2 なら WA、それ以外は IE（内部エラー）です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
-          テストケースに登録した出力は渡されません（testlib の <code>ans</code> は空です）。入力と提出者の出力だけで、正解かどうかを決めてください。
+          <code>checker 入力 提出者の出力 登録した出力</code> の形で実行され、終了コード 0 なら AC、1 か 2 なら WA、それ以外は IE（内部エラー）です（testlib の <code>quitf(_ok, ...)</code> / <code>quitf(_wa, ...)</code>）。
+          登録した出力は testlib の <code>ans</code> で読めます。使わないなら、サンプル以外の出力は省略できます（省略したケースでは <code>ans</code> は空です）。
           保存すると、コンパイルできるかと、サンプルの出力が正解になるかを確認します。
         </p>
       </div>
@@ -239,7 +240,7 @@ int main(int argc, char* argv[]) {
       {% if cases or samples %}<a class="btn btn-small btn-ghost" href="/admin/problems/{{ problem.id }}/testcases.zip" download="{{ problem.title }}_testcases.zip" data-saved-only title="サンプルとテストケースの入力と出力を、in と out のフォルダに分けた zip にします">すべてダウンロード（zip）</a>{% endif %}
     </div>
     <p class="muted small">中身は参加者には見えません（テスト名は提出結果に出ます）。サンプルもジャッジで実行されるので、ここに同じものを入れる必要はありません。</p>
-    <p class="flash flash-info" data-mode="special">特別ジャッジでは出力ファイルは不要です（サンプルには必要です）。すでにある出力は、消えずに残りますが使用されません。</p>
+    <p class="flash flash-info" data-mode="special">特別ジャッジでは、判定プログラムが <code>ans</code>（登録した出力）を使わないなら、出力を省略できます（サンプルには必要です）。</p>
     <p class="flash flash-info" data-mode="interactive">インタラクティブでは、入力は判定プログラムだけが読む値です。出力は省略できます。</p>
     {% if cases %}
     <label class="check danger small" id="delete-all-cases"><input type="checkbox"> 登録済みの {{ cases|length }} 件をすべて削除</label>
@@ -250,11 +251,11 @@ int main(int argc, char* argv[]) {
     <div class="actions-left">
       <button type="button" class="btn btn-ghost btn-small" id="add-case">＋ テストケースを追加</button>
       <label class="btn btn-ghost btn-small">入力ファイルをまとめて追加<input type="file" data-case-files="input" class="visually-hidden" multiple></label>
-      <label class="btn btn-ghost btn-small" data-mode="exact float interactive">出力ファイルをまとめて追加<input type="file" data-case-files="output" class="visually-hidden" multiple></label>
+      <label class="btn btn-ghost btn-small">出力ファイルをまとめて追加<input type="file" data-case-files="output" class="visually-hidden" multiple></label>
       {% if not is_new %}<a class="btn btn-ghost btn-small" href="/admin/problems/{{ problem.id }}/generate" title="ランダムな入力やエッジケースを、短い Python のコードから作ります">自動で生成 →</a>{% endif %}
     </div>
     <p class="muted small">
-      「まとめて追加」では、ファイルの名前（拡張子の前）がテスト名になります。<span data-mode="exact float interactive">入力ファイルを全部選んでから、同じ名前の出力ファイルを全部選ぶと、組になります。</span>
+      「まとめて追加」では、ファイルの名前（拡張子の前）がテスト名になります。入力ファイルを全部選んでから、同じ名前の出力ファイルを全部選ぶと、組になります。
       <code>1.in</code> と <code>1.out</code>、<code>input1.txt</code> と <code>output1.txt</code> のように名前で区別できるものや zip は、どちらのボタンでも一度に選べます。
       <code>in</code>・<code>out</code> フォルダは、ここにドラッグしても追加できます。
       同じテスト名があれば中身を差し替え、名前に <code>sample</code> を含むものはサンプルに入れます。

@@ -252,9 +252,9 @@ def test_failures_are_explained_and_nothing_changes(admin, pid, monkeypatch, dat
 
 @needs_linux
 def test_generate_with_a_checker(admin, pid):  # noqa: F811
-    """特別ジャッジの問題では、判定プログラムが模範解答を正解にするかも確かめる。"""
+    """特別ジャッジの問題では、判定プログラムが模範解答を正解にするかも確かめる（登録する出力も渡す）。"""
     def use_checker(limit):
-        source = "#include <cstdio>\nint main(int, char** v) { int x; fscanf(fopen(v[2], \"r\"), \"%d\", &x); return x > " + str(limit) + "; }"
+        source = "#include <fstream>\nint main(int, char** v) { int x, y; std::ifstream(v[2]) >> x; std::ifstream(v[3]) >> y; return x != y || x > " + str(limit) + "; }"
         with SessionLocal() as db:
             problem = db.get(Problem, pid)
             problem.judge_mode, problem.checker_source = "special", source

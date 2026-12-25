@@ -282,11 +282,9 @@ html:has(#problem-form) { scroll-padding: 104px 0 90px; } /* 入力中の行が�
 .form .field-head label.link { position: relative; color: var(--primary); font-weight: normal; font-size: .85rem; cursor: pointer; }
 .case-field p { margin: 0 0 .3rem; }
 .case-field pre { margin: 0; max-height: 200px; overflow: auto; background: #f6f8fa; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
-/* 特別ジャッジでは、サンプル以外の出力を使わない */
-#problem-form:has([name=judge_mode][value=special]:checked) .case-card:not(:has([name=make_sample]:checked)) [data-kind=output] { display: none; }
-#problem-form:has([name=judge_mode][value=special]:checked) .case-card:not(:has([name=make_sample]:checked)) .grid2 { grid-template-columns: 1fr; }
-/* インタラクティブでは、出力を省略できる */
+/* 特別ジャッジではサンプル以外、インタラクティブではサンプルも、出力を省略できる */
 .output-optional { display: none; }
+#problem-form:has([name=judge_mode][value=special]:checked) .case-card:not(:has([name=make_sample]:checked)) .output-optional,
 #problem-form:has([name=judge_mode][value=interactive]:checked) .output-optional { display: inline; }
 #testcases .flash { margin: 0 0 .75rem; }
 #testcases [data-mode][hidden] { display: none; }

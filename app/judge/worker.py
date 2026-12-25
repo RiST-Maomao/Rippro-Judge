@@ -366,9 +366,9 @@ def check_solution(problem_id: int) -> None:
             details["dialog"] = failed.dialog  # 判定プログラムのメッセージも入っている
         else:
             details["output"] = display_text(failed.output)
-            if mode != SPECIAL:
+            if failed.expected or mode != SPECIAL:  # 特別ジャッジでは、出力を登録していないことがある
                 details["expected"] = display_text(failed.expected)
-            elif failed.checker_message:  # 登録されている出力は使わないので、代わりに見せる
+            if failed.checker_message:
                 details["message"] = failed.checker_message
     with SessionLocal() as db:
         # チェック中に問題が変わったら JUDGING ではなくなっている。その結果は今の問題のものではないので捨てる
