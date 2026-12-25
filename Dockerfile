@@ -39,7 +39,10 @@ RUN HDR="$(find /usr/local/include/c++ -path '*/bits/stdc++.h' | head -n 1)" \
 
 # Go の標準ライブラリを事前にビルドしておく（0.1 CPU の環境では提出ごとにビルドすると数分かかるため）。
 # 提出のコンパイル時はこれを作業ディレクトリに複製して使う。環境変数は languages.py と合わせること。
-RUN mkdir -p /tmp/gowarm \
+# 元のイメージにある gccgo 版の go は先に消す。残すと、apt で入れた公式の Go より先に使われ、
+# できたプログラムが採点時のメモリ制限の下で起動できない（Go の提出が全て RE になる）。
+RUN rm -f /usr/local/bin/go /usr/local/bin/gofmt \
+    && mkdir -p /tmp/gowarm \
     && printf 'package main\n\nimport (\n\t_ "bufio"\n\t_ "container/heap"\n\t_ "container/list"\n\t_ "fmt"\n\t_ "math"\n\t_ "math/big"\n\t_ "os"\n\t_ "sort"\n\t_ "strconv"\n\t_ "strings"\n)\n\nfunc main() {}\n' > /tmp/gowarm/main.go \
     && cd /tmp/gowarm \
     && GOCACHE=/opt/gocache GOPATH=/tmp/gowarm/gopath GO111MODULE=off GOPROXY=off GOTOOLCHAIN=local \
