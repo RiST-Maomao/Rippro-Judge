@@ -21,6 +21,11 @@ def fmt_jst(dt: datetime | None, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
     return j.strftime(fmt) if j else ""
 
 
+def to_epoch_ms(dt: datetime | None) -> int | None:
+    """JavaScript の Date と同じ、1970 年からのミリ秒。"""
+    return None if dt is None else int(dt.replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
 def to_input_value(dt: datetime | None) -> str:
     """<input type="datetime-local"> 用の値（JST）。"""
     return fmt_jst(dt, "%Y-%m-%dT%H:%M")

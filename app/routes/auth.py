@@ -1,4 +1,4 @@
-"""アカウント（個人）の登録・ログインと、チームの作成・参加・脱退。"""
+"""アカウント（個人）の登録・ログイン・設定と、チームの作成・参加・脱退。"""
 from __future__ import annotations
 
 import re
@@ -99,6 +99,49 @@ def logout(request: Request):
     return redirect("/")
 
 
+@router.get("/account")
+def account(request: Request, db: Session = Depends(get_db)):
+    if current_user(request, db) is None:
+        return redirect("/login")
+    return render(request, db, "account.html")
+
+
+@router.post("/account/name")
+def change_name(request: Request, name: str = Form(""), db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    if user is None:
+        return redirect("/login")
+    name = _clean(name)
+    if not name or len(name) > NAME_MAX:
+        flash(request, f"名前は 1〜{NAME_MAX} 文字で入力してください。", "error")
+    else:
+        user.name = name
+        db.commit()
+        flash(request, "名前を変更しました。", "success")
+    return redirect("/account")
+
+
+@router.post("/account/password")
+def change_password(
+    request: Request, current: str = Form(""), password: str = Form(""), confirm: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    user = current_user(request, db)
+    if user is None:
+        return redirect("/login")
+    if not verify_password(current, user.password_hash):
+        flash(request, "現在のパスワードが違います。", "error")
+    elif len(password) < PASSWORD_MIN:
+        flash(request, f"新しいパスワードは {PASSWORD_MIN} 文字以上にしてください。", "error")
+    elif password != confirm:
+        flash(request, "新しいパスワードが確認用と一致しません。", "error")
+    else:
+        user.password_hash = hash_password(password)
+        db.commit()
+        flash(request, "パスワードを変更しました。", "success")
+    return redirect("/account")
+
+
 # ---------- チーム（コンテストごと） ----------
 
 def _require_teamless_user(request: Request, db: Session, contest_id: int):
@@ -148,9 +191,13 @@ def join_team(contest_id: int, request: Request, join_code: str = Form(""), db: 
         return r
     top = redirect(f"/contests/{contest.id}")
     code = join_code.strip().upper().replace("-", "").replace(" ", "")
-    team = db.scalars(select(Team).where(Team.join_code == code)).first() if code else None
+    # 人数を数えてから追加するまでの間に別の人が参加しないよう、チームの行をロックする（PostgreSQL のみ有効）
+    team = db.scalars(select(Team).where(Team.join_code == code).with_for_update()).first() if code else None
     if team is None or team.contest_id != contest.id:
         flash(request, "招待コードが正しくありません。", "error")
+        return top
+    if contest.max_team_size and len(team.memberships) >= contest.max_team_size:
+        flash(request, f"チーム「{team.name}」は人数の上限（{contest.max_team_size} 人）に達しています。", "error")
         return top
     db.add(TeamMember(team_id=team.id, user_id=user.id, contest_id=contest.id))
     db.commit()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import Request
 from sqlalchemy.orm import Session
@@ -12,11 +13,18 @@ from .models import User
 
 _N, _R, _P = 2**14, 8, 1
 
+# 1 回の計算に約 16 MB を使い、計算したスレッドがそれを抱え続ける。一斉にログインされてもメモリが足りるように、
+# リクエストごとのスレッドではなく、専用の 2 スレッドだけで計算する
+_hash_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="password-hash")
+
+
+def _scrypt(password: str, salt: bytes) -> str:
+    return _hash_pool.submit(hashlib.scrypt, password.encode(), salt=salt, n=_N, r=_R, p=_P).result().hex()
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=_N, r=_R, p=_P)
-    return f"scrypt${salt.hex()}${digest.hex()}"
+    return f"scrypt${salt.hex()}${_scrypt(password, salt)}"
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -26,8 +34,7 @@ def verify_password(password: str, stored: str) -> bool:
         return False
     if algo != "scrypt":
         return False
-    digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=_N, r=_R, p=_P)
-    return hmac.compare_digest(digest.hex(), digest_hex)
+    return hmac.compare_digest(_scrypt(password, bytes.fromhex(salt_hex)), digest_hex)
 
 
 def verify_admin_password(password: str) -> bool:

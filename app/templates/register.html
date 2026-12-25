@@ -3,17 +3,13 @@
 {% block content %}
 <section class="card narrow">
   <h1>アカウント作成</h1>
-  {% if contest.registration_open %}
   <form method="post" action="/register" class="form">
     <label>メールアドレス<input type="email" name="email" value="{{ email }}" maxlength="254" required autofocus></label>
     <label>名前（チームメンバーに表示されます）<input name="name" value="{{ name }}" maxlength="32" required></label>
     <label>パスワード（6 文字以上）<input type="password" name="password" minlength="6" required></label>
     <button class="btn" type="submit">作成する</button>
   </form>
-  <p class="muted small">作成後、ホーム画面でチームを作成するか、招待コードでチームに参加します。<br>
+  <p class="muted small">作成後、参加するコンテストのページでチームを作成するか、招待コードでチームに参加します。<br>
     登録済みの場合は <a href="/login">ログイン</a></p>
-  {% else %}
-  <p>現在アカウント登録は締め切られています。</p>
-  {% endif %}
 </section>
 {% endblock %}

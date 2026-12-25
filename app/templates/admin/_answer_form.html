@@ -1,0 +1,7 @@
+<form method="post" action="/admin/clarifications/{{ c.id }}/answer" class="form answer-form">
+  <label>回答<textarea name="answer" rows="2" required>{{ c.answer }}</textarea></label>
+  <div class="actions-left">
+    <button class="btn btn-small" type="submit">回答する</button>
+    <label class="check"><input type="checkbox" name="is_public" {{ 'checked' if c.is_public }}> 全員に公開する（チーム名は伏せます）</label>
+  </div>
+</form>

@@ -1,0 +1,31 @@
+{# 模範解答の AC チェックの結果。作問画面に埋め込み、チェック中は /admin/problems/{id}/check から読み直す #}
+{% from "_macros.html" import check_badge %}
+{% set status = problem.solution_status %}
+{% set result = problem.solution_result or {} %}
+<div id="check-result" {{ "data-pending" if status in PENDING_STATUSES }}>
+  <p>
+    {{ check_badge(problem) }}
+    {% if status == "AC" %}
+      {{ result.total }} 件すべて正解しました（最大 {{ result.time_ms }} ms・{{ result.memory_kb }} KB）。
+      {% if result.samples %}サンプルの出力例も、判定プログラムですべて正解になりました。{% endif %}
+    {% elif status in PENDING_STATUSES %}
+      サンプルとテストケースを実行しています。このまま編集を続けられます。
+    {% elif result.rejected_samples %}
+      サンプルの出力例が、判定プログラムで不正解になりました。出力例か判定プログラムが間違っていないか確認してください。
+    {% elif result.failed %}
+      {{ result.total }} 件中 {{ result.failed.number }} 件目の「{{ result.failed.name }}」で正解になりませんでした（{{ result.time_ms }} ms・{{ result.memory_kb }} KB）。
+    {% endif %}
+  </p>
+  {% if result.rejected_samples %}
+  <ul>{% for name, message in result.rejected_samples %}<li><code>{{ name }}</code>{% if message %}: {{ message }}{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if status in ("CE", "IE") and result.message %}<pre class="compile-msg">{{ result.message }}</pre>{% endif %}
+  {% if result.failed %}
+  <div class="test-io three">
+    {% for title, key in [("入力", "input"), ("模範解答の出力", "output"), ("登録されている出力", "expected"), ("判定プログラムのメッセージ", "message"), ("やりとり（> が模範解答の出力、< が受け取った入力）", "dialog")] if key in result.failed %}
+    <div><h4>{{ title }}</h4><pre>
+{{ result.failed[key] }}</pre></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

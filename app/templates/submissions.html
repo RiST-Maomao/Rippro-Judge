@@ -17,7 +17,7 @@
   {% for s in submissions %}
     <tr>
       <td>{{ s.id }}</td>
-      <td>{{ s.submitted_at|jst }}</td>
+      <td>{{ s.submitted_at|jst }}{% if is_practice(contest, s) %} <span class="badge">練習</span>{% endif %}</td>
       {% if show_team %}<td>{{ s.team.name }}</td>{% endif %}
       <td>{{ s.problem.label }} - {{ s.problem.title }}</td>
       <td>{{ LANGUAGES[s.language].label if s.language in LANGUAGES else s.language }}</td>

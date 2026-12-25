@@ -1,55 +1,21 @@
 {% extends "base.html" %}
 {% block title %}{{ problem.label }} - {{ problem.title }}{% endblock %}
-{% block head %}
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
-  onload="renderMathInElement(document.getElementById('statement'), {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false})"></script>
-{% endblock %}
+{% block head %}{% include "_katex.html" %}{% endblock %}
 {% block content %}
 <div class="page-nav">
   <a href="/contests/{{ contest.id }}/problems">← 問題一覧</a>
-  {% if is_admin %}<a class="btn btn-small" href="/admin/problems/{{ problem.id }}">✎ 編集画面に戻る</a>{% endif %}
+  <span class="page-actions">
+    {% if problem.editorial and show_editorial %}<a class="btn btn-small btn-ghost" href="/problems/{{ problem.id }}/editorial">解説を見る</a>{% endif %}
+    {% if team and phase == "running" %}<a class="btn btn-small btn-ghost" href="/contests/{{ contest.id }}/clarifications?problem_id={{ problem.id }}">この問題について質問する</a>{% endif %}
+    {% if is_admin %}<a class="btn btn-small" href="/admin/problems/{{ problem.id }}">✎ 編集画面に戻る</a>{% endif %}
+  </span>
 </div>
-<h1><span class="label">{{ problem.label }}</span> {{ problem.title }}</h1>
-<p class="meta">
-  点数: <strong>{{ problem.points }}</strong> ·
-  実行時間制限: {{ "%.1f"|format(problem.time_limit_ms / 1000) }} 秒 ·
-  メモリ制限: {{ problem.memory_limit_mb }} MB
-  {% if problem.judge_mode == "float" %}· <span class="judge-note">絶対誤差または相対誤差が {{ '%g'|format(problem.float_tolerance) }} 以下なら正解</span>
-  {% elif problem.judge_mode == "special" %}· <span class="judge-note">答えが複数ある場合はどれを出力しても正解</span>{% endif %}
-</p>
-<article id="statement" class="card statement">
-  {{ problem.statement|statement("/problems/%d/assets/"|format(problem.id)) }}
-
-  {% for c in samples %}
-  {% set n = loop.index %}
-  <div class="sample-pair">
-    {% for kind, title, data in [("input", "入力例", c.input_data), ("output", "出力例", c.output_data)] %}
-    {% set pv = sample_preview(data) %}
-    {% set url = "/problems/%d/samples/%d/%s.txt"|format(problem.id, c.id, kind) %}
-    <div class="sample">
-      <div class="sample-head"><h3>{{ title }} {{ n }}</h3>
-        <span class="sample-actions">
-          {% if pv.truncated %}
-            <button type="button" class="btn btn-small btn-ghost" data-copy-url="{{ url }}">全部コピー</button>
-            <a class="btn btn-small btn-ghost" href="{{ url }}" download="{{ kind }}{{ n }}.txt">ダウンロード</a>
-          {% else %}
-            <button type="button" class="btn btn-small btn-ghost" data-copy-target="sample-{{ kind }}-{{ n }}">コピー</button>
-          {% endif %}
-        </span></div>
-      <pre id="sample-{{ kind }}-{{ n }}">{{ pv.text }}</pre>
-      {% if pv.truncated %}<p class="muted small">大きいため先頭だけ表示しています（全 {{ pv.lines }} 行・{{ pv.size }}）。</p>{% endif %}
-    </div>
-    {% endfor %}
-  </div>
-  {% endfor %}
-</article>
+{% include "_problem.html" %}
 
 <section class="card">
   <h2>提出</h2>
   {% if team %}
-    {% set selected = problem.id %}{% set source = "" %}
+    {% set selected = problem.id %}{% set source = from_sub.source if from_sub else "" %}
     {% include "_submit_form.html" %}
   {% elif user %}
     <p>提出するには <a href="/contests/{{ contest.id }}">コンテストのページ</a> でチームを作成するか、チームに参加してください。</p>

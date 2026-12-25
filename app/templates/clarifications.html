@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_macros.html" import clarification %}
+{% block title %}お知らせ・質問{% endblock %}
+{% block head %}{% include "_katex.html" %}{% endblock %}
+{% block content %}
+<h1>お知らせ・質問</h1>
+
+{% if phase == "ended" %}
+  <p class="muted">コンテストが終了したため、質問は受け付けていません。</p>
+{% elif team %}
+<details class="card ask" {{ 'open' if selected }}>
+  <summary>質問する</summary>
+  <form method="post" action="/contests/{{ contest.id }}/clarifications" class="form">
+    {% if problems %}
+    <label>どの問題について
+      <select name="problem_id">
+        <option value="">コンテスト全体</option>
+        {% for p in problems %}<option value="{{ p.id }}" {{ 'selected' if p.id|string == selected }}>{{ p.label }} - {{ p.title }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    <label>質問の内容<textarea name="body" rows="4" maxlength="{{ max_chars }}" required></textarea></label>
+    <p class="muted small">質問は運営とあなたのチームにだけ表示されます。運営が必要と判断した場合は、チーム名を伏せて全員に公開されることがあります。</p>
+    <div><button class="btn" type="submit">送信する</button></div>
+  </form>
+</details>
+{% elif user %}
+  <p class="muted">質問するには <a href="/contests/{{ contest.id }}">コンテストのページ</a> でチームを作成するか、チームに参加してください。</p>
+{% else %}
+  <p class="muted">質問するには <a href="/login">ログイン</a> してください。</p>
+{% endif %}
+
+<div data-math data-notices-read>
+  {% for c in items %}
+    {{ clarification(c, mine=team and c.team_id == team.id, show_problem=problems) }}
+  {% else %}
+    <p class="muted">お知らせや質問はまだありません。</p>
+  {% endfor %}
+</div>
+{% endblock %}

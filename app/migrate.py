@@ -7,16 +7,20 @@ Alembic 導入前に create_all で作られた DB（最初のデプロイ）に
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 log = logging.getLogger(__name__)
 
 INITIAL_REVISION = "0001"
+DEADLOCK = "40P01"  # PostgreSQL のエラーコード
+MAX_ATTEMPTS = 10
 
 
 def alembic_config() -> Config:
@@ -26,6 +30,18 @@ def alembic_config() -> Config:
 
 
 def run_migrations(engine: Engine) -> None:
+    """デプロイ中は前の版がまだ動いている。そのアクセスとロックを待ち合って取り消されたら、最初からやり直す。"""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            return _migrate(engine)
+        except OperationalError as e:
+            if attempt == MAX_ATTEMPTS or getattr(e.orig, "sqlstate", None) != DEADLOCK:
+                raise
+            log.warning("前の版のアクセスと重なったため、DB の更新をやり直します（%d 回目）", attempt)
+            time.sleep(0.5)
+
+
+def _migrate(engine: Engine) -> None:
     cfg = alembic_config()
     sqlite = engine.dialect.name == "sqlite"
     with engine.connect() as conn:

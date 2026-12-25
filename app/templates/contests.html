@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import contest_check_badge %}
 {% block content %}
 <h1>コンテスト一覧</h1>
 {% if not user %}
@@ -19,10 +20,13 @@
     {% for c in items %}
       <tr>
         <td><a href="/contests/{{ c.id }}"><strong>{{ c.name }}</strong></a>
-          {% if not c.visible %} <span class="badge">非公開</span>{% endif %}</td>
+          {% if not c.visible %} <span class="badge">非公開</span>{% endif %}
+          {% if key == "ended" and c.practice_open %} <span class="badge badge-on">練習できます</span>{% endif %}
+          {% if is_admin %} {{ contest_check_badge(problem_counts.get(c.id)) }}{% endif %}</td>
         <td>{{ c.start_at|jst("%Y-%m-%d %H:%M") or "未定" }}</td>
         <td>{{ c.end_at|jst("%Y-%m-%d %H:%M") or "—" }}</td>
-        <td><a class="btn btn-small {{ '' if key == 'running' else 'btn-ghost' }}" href="/contests/{{ c.id }}">{{ "参加する" if key == "running" else "詳細" }}</a></td>
+        <td class="buttons"><a class="btn btn-small {{ '' if key == 'running' else 'btn-ghost' }}" href="/contests/{{ c.id }}">{{ "参加する" if key == "running" else "詳細" }}</a>
+          {% if is_admin %}<a class="btn btn-small btn-ghost" href="/admin/contests/{{ c.id }}">編集</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

@@ -14,9 +14,10 @@
   const sourceKey = () => STORAGE_KEY + ":" + languageSelect.value;
   const templateOf = () => selectedOption()?.dataset.template || "";
 
-  // 前回使った言語を選んでおく
+  // 前回使った言語を選んでおく（過去の提出を編集するときは、その提出の言語のままにする）
+  const fromSubmission = form.querySelector("[data-from-submission]");
   const lastLang = localStorage.getItem(LANG_KEY);
-  if (lastLang && [...languageSelect.options].some((o) => o.value === lastLang)) languageSelect.value = lastLang;
+  if (!fromSubmission && lastLang && [...languageSelect.options].some((o) => o.value === lastLang)) languageSelect.value = lastLang;
 
   // ---------- エディタ（Monaco が読み込めなければ textarea のまま使う） ----------
   let editor = null;
@@ -33,6 +34,18 @@
     textarea.value = localStorage.getItem(sourceKey()) || "";
   }
   textarea.placeholder = templateOf();
+
+  // 過去の提出のコードを読み込んだとき: 書きかけだったコードがあれば、戻せるようにしておく
+  if (fromSubmission) {
+    localStorage.setItem(LANG_KEY, languageSelect.value);
+    history.replaceState(null, "", location.pathname + location.hash); // 再読み込みでは編集中のコードを優先する
+    const draft = localStorage.getItem(sourceKey());
+    const restore = fromSubmission.querySelector("[data-restore-draft]");
+    if (draft && draft !== textarea.value) {
+      restore.hidden = false;
+      restore.addEventListener("click", () => { setSource(draft); fromSubmission.remove(); });
+    }
+  }
 
   const MONACO_BASE = "https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min";
 
@@ -173,7 +186,7 @@
 
   // ---------- コードテスト ----------
   const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const verdictTitles = { AC: "正解", WA: "不正解", RE: "実行時エラー", TLE: "実行時間超過", MLE: "メモリ超過", OK: "実行完了" };
+  const verdictTitles = { AC: "正解", WA: "不正解", RE: "実行時エラー", TLE: "実行時間超過", MLE: "メモリ超過", IE: "判定できませんでした", OK: "実行完了" };
   const busyButtons = form.querySelectorAll("[data-run-samples],[data-run-custom]");
 
   function verdictBadge(v) {
@@ -209,23 +222,29 @@
       return;
     }
     const results = data.results;
-    const judged = results.filter((r) => r.expected !== null);
+    const samples = results.filter((r) => r.expected !== null || r.dialog !== null);
+    const unjudged = samples.filter((r) => r.verdict === "IE").length;
     let html = "";
-    if (judged.length) {
-      const ac = judged.filter((r) => r.verdict === "AC").length;
-      const all = ac === judged.length;
-      html += `<div class="test-summary">${verdictBadge(all ? "AC" : "WA")} サンプル ${ac} / ${judged.length} 件正解${all ? "！ 提出してみましょう。" : ""}</div>`;
+    if (unjudged) {
+      html += `<p class="flash flash-warn">判定プログラムのエラーで、サンプル ${samples.length} 件中 ${unjudged} 件は正解かどうかを判定できませんでした。運営に連絡してください。</p>`;
+    } else if (samples.length) {
+      const ac = samples.filter((r) => r.verdict === "AC").length;
+      const all = ac === samples.length;
+      html += `<div class="test-summary">${verdictBadge(all ? "AC" : "WA")} サンプル ${ac} / ${samples.length} 件正解${all ? "！ 提出してみましょう。" : ""}</div>`;
     }
     for (const r of results) {
       const isOpen = r.verdict !== "AC" ? "open" : "";
       html += `<details class="test-case" ${isOpen}>
         <summary>${verdictBadge(r.verdict)} <strong>${escapeHtml(r.name)}</strong>
           <span class="muted small">${r.time_ms} ms · ${r.memory_kb} KB</span></summary>
-        <div class="test-io ${r.expected !== null ? "three" : "two"}">
+        ${r.dialog !== null ? `<div class="test-io two">
+          <div><h4>ジャッジに渡された値</h4><pre>${escapeHtml(r.input)}</pre></div>
+          <div><h4>やりとり（&gt; があなたの出力、&lt; が受け取った入力）</h4><pre>${escapeHtml(r.dialog || "（何も出力されませんでした。flush を忘れていないか確認してください）")}</pre></div>
+        </div>` : `<div class="test-io ${r.expected !== null ? "three" : "two"}">
           <div><h4>入力</h4><pre>${escapeHtml(r.input)}</pre></div>
           <div><h4>あなたの出力</h4><pre>${escapeHtml(r.output)}</pre></div>
           ${r.expected !== null ? `<div><h4>期待される出力</h4><pre>${escapeHtml(r.expected)}</pre></div>` : ""}
-        </div>
+        </div>`}
       </details>`;
     }
     if (data.compile_message) html += `<details class="test-case"><summary class="muted small">コンパイラの警告</summary><pre class="compile-msg">${escapeHtml(data.compile_message)}</pre></details>`;

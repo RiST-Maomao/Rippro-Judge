@@ -1,3 +1,42 @@
 {% macro verdict(status) -%}
 <span class="verdict v-{{ status|lower }}" title="{{ {'AC':'正解','WA':'不正解','CE':'コンパイルエラー','RE':'実行時エラー','TLE':'実行時間超過','MLE':'メモリ超過','IE':'内部エラー','WJ':'ジャッジ待ち','JUDGING':'ジャッジ中'}.get(status, status) }}">{{ 'WJ' if status == 'JUDGING' else status }}</span>
 {%- endmacro %}
+
+{# お知らせ・質問の 1 件。{% call %} で使うと、中身を末尾に表示する（管理画面の回答欄など） #}
+{% macro clarification(c, mine=False, show_team=False, show_problem=False) -%}
+<article class="card clar">
+  <p class="clar-head">
+    {% if c.team_id is none %}<span class="badge badge-notice">お知らせ</span>{% else %}<span class="badge">{{ "あなたのチームの質問" if mine else "質問" }}</span>{% endif %}
+    {% if c.problem and show_problem %}<strong>{{ c.problem.label }} - {{ c.problem.title }}</strong>{% endif %}
+    <span class="muted small">{{ (c.published_at or c.created_at)|jst("%m/%d %H:%M") }}</span>
+    {% if show_team and c.team %}<span class="muted small">{{ c.team.name }}{% if c.user %}（{{ c.user.name }}）{% endif %}{% if c.published_at %} · {{ "全員に公開" if c.is_public else "このチームにだけ回答" }}{% endif %}</span>{% endif %}
+  </p>
+  <div class="clar-body">{{ c.body|urlize(target="_blank") }}</div>
+  {% if c.answer %}<div class="clar-answer"><strong>回答</strong><div class="clar-body">{{ c.answer|urlize(target="_blank") }}</div></div>
+  {% elif mine %}<p class="muted small">回答を待っています。</p>{% endif %}
+  {% if caller %}{{ caller() }}{% endif %}
+</article>
+{%- endmacro %}
+
+{# 実行時間制限。いつもと違う値は、見落とさないように太字にする #}
+{% macro time_limit(problem) %}
+{%- set text = "%g sec"|format(problem.time_limit_ms / 1000) %}
+{%- if problem.time_limit_ms == DEFAULT_TIME_LIMIT_MS %}{{ text }}{% else %}<strong>{{ text }}</strong>{% endif %}
+{%- endmacro %}
+
+{# 模範解答による AC チェックの状態（管理者用） #}
+{% macro check_badge(problem) -%}
+{% set status = problem.solution_status %}
+{%- if status == "AC" %}<span class="badge badge-on">ACチェック済み</span>
+{%- elif status in PENDING_STATUSES %}<span class="badge">ACチェック中…</span>
+{%- elif status %}<span class="badge badge-ng">ACチェック失敗（{{ status }}）</span>
+{%- else %}<span class="badge">ACチェック未完了</span>{% endif %}
+{%- endmacro %}
+
+{# コンテストの全問が AC チェック済みか（管理者用）。counts は count_problems の (問題数, チェック済みの数) #}
+{% macro contest_check_badge(counts) -%}
+{% set total, checked = counts or (0, 0) %}
+{%- if not total %}<span class="badge">問題 0 問</span>
+{%- elif checked == total %}<span class="badge badge-on">全 {{ total }} 問 ACチェック済み</span>
+{%- else %}<span class="badge badge-ng">ACチェック {{ checked }} / {{ total }} 問</span>{% endif %}
+{%- endmacro %}
