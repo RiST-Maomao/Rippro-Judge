@@ -1,4 +1,5 @@
 """実際に g++ でコンパイル・実行するテスト（Linux + g++ がある環境のみ）。"""
+import dataclasses
 import os
 import shutil
 import sys
@@ -404,6 +405,18 @@ def test_other_languages(key, ac, ce):
 ])
 def test_other_languages_mle(key, src):
     assert judge_source(_lang(key), src, 5000, 256, CASES).status == "MLE"
+
+
+@pytest.mark.parametrize("key,src", [
+    ("python", "a = bytearray(600 << 20)\nprint(3)\n"),
+    ("javascript", "const a = new Int32Array(1.5e8);\na.fill(1);\nconsole.log(3);\n"),  # ヒープの上限には数えられない
+])
+def test_program_is_stopped_at_memory_limit(key, src):
+    """rlimit をかけない言語でも、制限を超えたらすぐ止める（600MB まで使わせると、サーバーごと落ちる）。"""
+    lang = dataclasses.replace(_lang(key), memory_mode="heap")
+    out = judge_source(lang, src, 5000, 128, CASES)
+    assert out.status == "MLE"
+    assert 128 * 1024 < out.memory_kb < 400 * 1024
 
 
 def test_python_and_javascript_deep_recursion():
