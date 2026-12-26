@@ -143,6 +143,7 @@ def run_limited(
     memory_mb: int | None,
     *,
     data_mb: int | None = None,
+    rss_mb: int | None = None,
     stack_mb: int | None = None,
     env: dict[str, str] | None = None,
     nproc: int = 64,
@@ -153,6 +154,7 @@ def run_limited(
     """制限付きでコマンドを実行する。実際の制限設定と計測は launcher.c が行う。
 
     memory_mb は仮想メモリ上限(RLIMIT_AS)、data_mb は書き込み可能メモリの上限(RLIMIT_DATA)。
+    rss_mb は実際に使ってよいメモリの上限で、超えたらその場で止める。
     user は実行に使うユーザー（省くと SANDBOX_USER）。stop が True を返したら途中で止める。
     close_after_start は起動したら閉じるファイル（パイプの端は、こちらで開いたままだと相手に終わりが伝わらない）。
     """
@@ -168,6 +170,7 @@ def run_limited(
         str(math.ceil(cpu_limit_sec) + 1 if cpu_limit_sec is not None else -1),
         str(as_bytes),
         str(data_bytes),
+        str(rss_mb * 1024 if rss_mb is not None else -1),
         str(config.MAX_OUTPUT_MB * MB),
         # スタックもメモリ上限まで使えるようにする（深い再帰用）
         str(stack_mb * MB if stack_mb is not None else max(as_bytes, data_bytes)),
@@ -350,6 +353,7 @@ def run_program(ws: Workspace, lang, stdin, stdout, time_limit_ms: int, memory_m
             stderr=ferr,
             cpu_limit_sec=tl,
             wall_limit_sec=wall_limit_sec(time_limit_ms),
+            rss_mb=memory_mb,
             **lang.run_limits(memory_mb),
             **kwargs,
         )
