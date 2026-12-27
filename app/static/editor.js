@@ -61,6 +61,8 @@
     document.head.appendChild(s);
   }
 
+  const editorTheme = () => (document.documentElement.dataset.theme === "dark" ? "vs-dark" : "vs");
+
   function initMonaco() {
     if (typeof require === "undefined" || !require.config) return;
     const base = MONACO_BASE;
@@ -79,7 +81,7 @@
       editor = monaco.editor.create(holder, {
         value: textarea.value || templateOf(),
         language: selectedOption()?.dataset.monaco || "cpp",
-        theme: "vs",
+        theme: editorTheme(),
         fontSize: 14,
         minimap: { enabled: false },
         automaticLayout: true,
@@ -88,6 +90,7 @@
         insertSpaces: true,
         renderWhitespace: "none",
       });
+      document.addEventListener("themechange", () => monaco.editor.setTheme(editorTheme()));
       editor.onDidChangeModelContent(() => {
         const value = editor.getValue();
         if (value !== templateOf()) localStorage.setItem(sourceKey(), value);

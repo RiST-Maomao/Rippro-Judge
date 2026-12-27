@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 from app.judge.checker import outputs_match
 from app.statement import render_statement, split_sections
 from app.timeutil import fmt_elapsed, parse_jst_input
@@ -67,3 +70,13 @@ def test_time_helpers():
     dt = parse_jst_input("2026-04-10T13:00")
     assert (dt.hour, dt.minute) == (4, 0)  # JST 13:00 = UTC 04:00
     assert parse_jst_input("") is None
+
+
+def test_colors_are_defined_only_as_variables():
+    """直接書いた色はダークモードで変わらないので、style.css の先頭の変数だけで決める（色の付いた背景に置く白などは除く）。"""
+    css = (Path(__file__).parents[1] / "app/static/style.css").read_text(encoding="utf-8")
+    light, dark, rules = re.match(r"(.*?:root \{.*?\n\})(.*?:root\[data-theme=dark\] \{.*?\n\})(.*)", css, re.S).groups()
+    defined = set(re.findall(r"(--[\w-]+):", light))
+    assert set(re.findall(r"(--[\w-]+):", dark)) <= defined
+    assert set(re.findall(r"var\((--[\w-]+)\)", rules)) <= defined
+    assert set(re.findall(r"#[0-9a-fA-F]{3,8}\b", rules)) <= {"#fff", "#6941c6", "#2563eb"}  # 後の 2 つは白い文字を置く判定の背景
