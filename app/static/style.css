@@ -199,6 +199,7 @@ tr.solved td { background: #f3fbf5; }
 .test-io { display: grid; gap: .75rem; margin-top: .5rem; }
 .test-io.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .test-io.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.run-error { margin: .5rem 0 0; color: var(--primary); font-size: .92rem; }
 .test-io h4 { margin: 0 0 .25rem; font-size: .85rem; }
 .test-io pre, .compile-msg { margin: 0; max-height: 240px; overflow: auto; }
 @media (max-width: 700px) { .test-io.three, .test-io.two { grid-template-columns: 1fr; } }

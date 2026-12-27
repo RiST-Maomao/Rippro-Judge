@@ -216,6 +216,12 @@
     }
   }
 
+  // 実行時エラーの理由と標準エラー出力（どちらも無ければ何も出さない）
+  function errorHtml(r) {
+    return (r.reason ? `<p class="run-error">実行時エラー: ${escapeHtml(r.reason)}</p>` : "")
+      + (r.stderr ? `<div class="test-io"><div><h4>標準エラー出力</h4><pre>${escapeHtml(r.stderr)}</pre></div></div>` : "");
+  }
+
   function renderResults(data) {
     if (data.status !== "ok") {
       resultsEl.innerHTML = `<p class="flash flash-error">${escapeHtml(data.message || "実行できませんでした。")}</p>`;
@@ -227,15 +233,17 @@
       return;
     }
     let results = data.results;
+    let html = "";
     if (customStdout && results.length === 1 && results[0].expected === null && results[0].dialog === null) {
       const [r] = results;
       customStdout.textContent = r.output;
       customStatus.innerHTML = `${verdictBadge(r.verdict)} ${r.time_ms} ms · ${r.memory_kb} KB${r.output ? "" : "（出力なし）"}`;
+      const error = errorHtml(r);
+      if (error) html += `<div class="test-case">${error}</div>`;
       results = [];
     }
     const samples = results.filter((r) => r.expected !== null || r.dialog !== null);
     const unjudged = samples.filter((r) => r.verdict === "IE").length;
-    let html = "";
     if (unjudged) {
       html += `<p class="flash flash-warn">判定プログラムのエラーで、サンプル ${samples.length} 件中 ${unjudged} 件は正解かどうかを判定できませんでした。運営に連絡してください。</p>`;
     } else if (samples.length) {
@@ -256,6 +264,7 @@
           <div><h4>あなたの出力</h4><pre>${escapeHtml(r.output)}</pre></div>
           ${r.expected !== null ? `<div><h4>期待される出力</h4><pre>${escapeHtml(r.expected)}</pre></div>` : ""}
         </div>`}
+        ${errorHtml(r)}
       </details>`;
     }
     if (data.compile_message) html += `<details class="test-case"><summary class="muted small">コンパイラの警告</summary><pre class="compile-msg">${escapeHtml(data.compile_message)}</pre></details>`;

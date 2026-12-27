@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from .checker import INTERACTIVE, CheckerError, Judge, JudgeSpec
 from .languages import Language
-from .sandbox import Workspace, compile_in, execute
+from .sandbox import STDERR_TAIL_BYTES, Workspace, compile_in, execute
 
 OUTPUT_DISPLAY_LIMIT = 16 * 1024
 SYNTAX_CHECK_TIMEOUT_SEC = 15
@@ -25,6 +25,8 @@ class TestCaseResult:
     time_ms: int
     memory_kb: int
     dialog: str | None = None  # インタラクティブ問題のやりとり（このとき expected は None）
+    stderr: str = ""  # 標準エラー出力（長ければ末尾だけ）
+    reason: str = ""  # RE の理由
 
 
 @dataclass
@@ -38,6 +40,12 @@ def display_text(data: bytes) -> str:
     """画面に出すための文字列。長ければ途中で切る。"""
     s = data[:OUTPUT_DISPLAY_LIMIT].decode("utf-8", errors="replace")
     return s + ("\n...(省略)" if len(data) > OUTPUT_DISPLAY_LIMIT else "")
+
+
+def _stderr_text(data: bytes, ws: Workspace) -> str:
+    """標準エラー出力。エラーの位置が読みやすいよう、作業フォルダのパスは消して「main.py」だけにする。"""
+    s = data.decode("utf-8", errors="replace").replace(f"{ws.build}/", "")
+    return ("(省略)...\n" if len(data) == STDERR_TAIL_BYTES else "") + s
 
 
 def _verdict(judge: Judge | None, ws: Workspace, input_data: bytes, output: bytes, expected: bytes) -> str:
@@ -98,6 +106,8 @@ def run_tests(
                 time_ms=res.time_ms,
                 memory_kb=res.memory_kb,
                 dialog=res.dialog,
+                stderr=_stderr_text(res.stderr, ws),
+                reason=res.reason,
             ))
         return outcome
 
