@@ -206,7 +206,7 @@ def test_practice_submissions_after_the_end(admin):
         db.commit()
     configure(cid, start=-60, end=-5)
 
-    # 既定では終了後に提出できない
+    # 設定のチェックを外すと、終了後に提出できない
     assert "終了したため提出できません" in early.get(f"/problems/{pid}").text
     assert "コンテスト時間外" in submit(early, pid).text
 
@@ -223,6 +223,11 @@ def test_practice_submissions_after_the_end(admin):
     # 練習は順位表に影響せず、終了後に作ったチームも載らない。問題一覧の AC には反映される
     assert standings_rows(early, cid) == ["1 参加したチーム 0"]
     assert "v-ac" in early.get(f"/contests/{cid}/problems").text
+
+
+def test_practice_is_open_by_default(admin):
+    r = admin.post("/admin/contests/new", data={"name": "既定の設定のコンテスト"})
+    assert re.search(r'name="practice_open" checked', r.text)
 
 
 def test_running_contest_is_judged_before_practice(admin):

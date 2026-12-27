@@ -59,7 +59,7 @@ class Contest(Base):
     # 凍結した順位表の最終結果を公開した時刻（contest.is_frozen を参照）
     revealed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # 終了後も練習としての提出を受け付けるか（順位表には反映しない）
-    practice_open: Mapped[bool] = mapped_column(Boolean, default=False)
+    practice_open: Mapped[bool] = mapped_column(Boolean, default=True)
     # 1 チームの人数の上限（0 なら制限なし）
     max_team_size: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow, nullable=True)
