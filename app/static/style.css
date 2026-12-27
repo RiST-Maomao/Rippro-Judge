@@ -190,6 +190,8 @@ tr.solved td { background: #f3fbf5; }
 .actions-left { display: flex; flex-wrap: wrap; gap: .5rem; }
 .custom-run { display: flex; flex-direction: column; gap: .5rem; }
 .custom-run[hidden] { display: none; }
+.custom-run textarea { resize: vertical; }
+.custom-run pre { margin: 0; min-height: 8em; max-height: 420px; }
 .test-results:empty { display: none; }
 .test-summary { display: flex; align-items: center; gap: .5rem; font-weight: 600; margin: .25rem 0 .5rem; }
 .test-case { border: 1px solid #e5e7eb; border-radius: 6px; padding: .4rem .7rem; margin-bottom: .5rem; }

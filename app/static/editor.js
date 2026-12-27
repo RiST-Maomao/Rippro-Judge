@@ -8,6 +8,10 @@
   const statusEl = document.getElementById("syntax-status");
   const resultsEl = form.querySelector(".test-results");
   const customBox = form.querySelector(".custom-run");
+  const customStdin = customBox.querySelector("[data-custom-stdin]");
+  // 「コードテスト・提出」のページにだけある、自由入力の結果を出す欄（問題ページでは resultsEl に出す）
+  const customStdout = customBox.querySelector("[data-custom-stdout]");
+  const customStatus = customBox.querySelector("[data-custom-status]");
   const STORAGE_KEY = "rippro-source:" + location.pathname;
   const LANG_KEY = "rippro-language";
   const selectedOption = () => languageSelect.options[languageSelect.selectedIndex];
@@ -194,6 +198,7 @@
   }
 
   async function runTest(stdin) {
+    if (stdin !== null && customStdout) { customStdout.textContent = ""; customStatus.textContent = ""; } // 前の出力を残さない
     if (!getSource().trim()) { resultsEl.innerHTML = `<p class="flash flash-error">ソースコードが空です。</p>`; return; }
     busyButtons.forEach((b) => (b.disabled = true));
     resultsEl.innerHTML = `<p class="muted">実行中…（混雑時は順番待ちになります）</p>`;
@@ -221,7 +226,13 @@
         <pre class="compile-msg">${escapeHtml(data.compile_message)}</pre>`;
       return;
     }
-    const results = data.results;
+    let results = data.results;
+    if (customStdout && results.length === 1 && results[0].expected === null && results[0].dialog === null) {
+      const [r] = results;
+      customStdout.textContent = r.output;
+      customStatus.innerHTML = `${verdictBadge(r.verdict)} ${r.time_ms} ms · ${r.memory_kb} KB${r.output ? "" : "（出力なし）"}`;
+      results = [];
+    }
     const samples = results.filter((r) => r.expected !== null || r.dialog !== null);
     const unjudged = samples.filter((r) => r.verdict === "IE").length;
     let html = "";
@@ -252,11 +263,11 @@
   }
 
   form.querySelector("[data-run-samples]").addEventListener("click", () => runTest(null));
-  form.querySelector("[data-toggle-custom]").addEventListener("click", () => {
+  form.querySelector("[data-toggle-custom]")?.addEventListener("click", () => {
     customBox.hidden = !customBox.hidden;
-    if (!customBox.hidden) customBox.querySelector("textarea").focus();
+    if (!customBox.hidden) customStdin.focus();
   });
-  form.querySelector("[data-run-custom]").addEventListener("click", () => runTest(customBox.querySelector("textarea").value));
+  form.querySelector("[data-run-custom]").addEventListener("click", () => runTest(customStdin.value));
 
   if (document.readyState === "complete") loadMonaco();
   else window.addEventListener("load", loadMonaco);

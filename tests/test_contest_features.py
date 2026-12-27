@@ -230,6 +230,20 @@ def test_practice_is_open_by_default(admin):
     assert re.search(r'name="practice_open" checked', r.text)
 
 
+def test_submit_page_shows_input_and_output_from_the_start(admin):
+    cid = new_contest(admin, "コードテストのコンテスト")
+    pid = new_problem(admin, cid, "A")
+    tester = user_client("tester@example.com", "Tester")
+    create_team(tester, cid, "試す人")
+    submit_page, problem_page = (tester.get(path).text for path in (f"/contests/{cid}/submit", f"/problems/{pid}"))
+    assert "<h1>コードテスト・提出</h1>" in submit_page
+    assert re.search(r'class="custom-run"\s*>', submit_page) and "data-custom-stdout" in submit_page
+    assert "data-toggle-custom" not in submit_page
+    # 問題ページでは、「自由入力で実行」を押すまで閉じておく
+    assert re.search(r'class="custom-run" hidden\s*>', problem_page) and "data-custom-stdout" not in problem_page
+    assert "data-toggle-custom" in problem_page
+
+
 def test_running_contest_is_judged_before_practice(admin):
     ended, running = new_contest(admin, "終わったコンテスト"), new_contest(admin, "開催中のコンテスト")
     old_pid, new_pid = new_problem(admin, ended, "A"), new_problem(admin, running, "A")
