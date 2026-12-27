@@ -9,14 +9,14 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from .. import config
 from ..auth import current_user, is_admin
 from ..clarifications import announcements, pick_problem, visible_clarifications
 from ..contest import (
-    ENDED, can_see_contest, can_submit, can_view_editorial, can_view_problems, contest_phase, count_problems,
-    freeze_time, group_contests, is_frozen, list_contests, list_problems, list_samples, team_of,
+    ENDED, can_see_contest, can_submit, can_view_all_submissions, can_view_editorial, can_view_problems, contest_phase,
+    count_problems, freeze_time, group_contests, is_frozen, list_contests, list_problems, list_samples, team_of,
 )
 from ..db import get_db
 from ..judge.languages import DEFAULT_LANGUAGE, LANGUAGES
@@ -139,11 +139,13 @@ def _get_problem(db: Session, request: Request, problem_id: int) -> Problem:
 
 
 def _can_see_submission(request: Request, db: Session, sub: Submission) -> bool:
-    """提出を見られるのは、提出したチームのメンバーと管理者だけ。"""
+    """提出を見られるのは、提出したチームのメンバーと管理者だけ。コンテストが終わったら、ログインしている人は全員。"""
     if is_admin(request):
         return True
     user = current_user(request, db)
-    return user is not None and db.scalars(
+    if user is None:
+        return False
+    return can_view_all_submissions(sub.problem.contest) or db.scalars(
         select(TeamMember.id).where(TeamMember.team_id == sub.team_id, TeamMember.user_id == user.id)
     ).first() is not None
 
@@ -289,6 +291,37 @@ def my_submissions(contest_id: int, request: Request, db: Session = Depends(get_
         .limit(300)
     ).all()
     return render(request, db, "submissions.html", contest=contest, submissions=subs, title="チームの提出")
+
+
+MAX_LISTED_SUBMISSIONS = 300
+
+
+@router.get("/contests/{contest_id}/submissions/all")
+def everyones_submissions(
+    contest_id: int, request: Request, problem_id: str = "", ac: bool = False, db: Session = Depends(get_db),
+):
+    """終了したコンテストの、全チームの提出。問題と、AC だけかどうかで絞り込める。"""
+    contest = get_visible_contest(db, request, contest_id)
+    if not can_view_all_submissions(contest):
+        raise HTTPException(404)
+    if current_user(request, db) is None and not is_admin(request):
+        flash(request, "ほかのチームの提出を見るにはログインしてください。", "warn")
+        return redirect("/login")
+    problem = pick_problem(db, contest, problem_id)
+    q = select(Submission).join(Problem).where(Problem.contest_id == contest.id)
+    if problem is not None:
+        q = q.where(Submission.problem_id == problem.id)
+    if ac:
+        q = q.where(Submission.status == AC)
+    subs = db.scalars(
+        q.options(defer(Submission.source), defer(Submission.compile_message))
+        .order_by(Submission.id.desc()).limit(MAX_LISTED_SUBMISSIONS)
+    ).all()
+    return render(
+        request, db, "submissions.html", contest=contest, submissions=subs, title="みんなの提出", show_team=True,
+        filters={"problem_id": problem.id if problem else None, "ac": ac}, problems=list_problems(db, contest.id),
+        limit=MAX_LISTED_SUBMISSIONS,
+    )
 
 
 @router.get("/submissions/{submission_id}")

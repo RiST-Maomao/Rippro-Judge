@@ -17,6 +17,7 @@
       <a href="/contests/{{ contest.id }}/problems">問題</a>
       <a href="/contests/{{ contest.id }}/submit">コードテスト・提出</a>
       {% if team %}<a href="/contests/{{ contest.id }}/submissions">チームの提出</a>{% endif %}
+      {% if can_view_all_submissions(contest) %}<a href="/contests/{{ contest.id }}/submissions/all">みんなの提出</a>{% endif %}
       <a href="/contests/{{ contest.id }}/standings">順位表</a>
       {% set notices_url = ("/admin" if is_admin else "") ~ "/contests/%d/clarifications"|format(contest.id) %}
       <a href="{{ notices_url }}">お知らせ・質問 <span class="count-badge" data-notice-badge hidden></span></a>

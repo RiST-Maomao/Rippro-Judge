@@ -6,8 +6,21 @@
 {% endblock %}
 {% block content %}
 <h1>{{ title }}</h1>
+{% if filters %}
+<form method="get" class="filters">
+  <label>問題
+    <select name="problem_id" onchange="this.form.submit()">
+      <option value="">すべて</option>
+      {% for p in problems %}<option value="{{ p.id }}" {{ 'selected' if p.id == filters.problem_id }}>{{ p.label }} - {{ p.title }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" name="ac" value="1" {{ 'checked' if filters.ac }} onchange="this.form.submit()"> AC だけ</label>
+  <noscript><button class="btn btn-small">絞り込む</button></noscript>
+  {% if submissions|length == limit %}<span class="muted small">新しい順に {{ limit }} 件まで表示しています。</span>{% endif %}
+</form>
+{% endif %}
 {% if not submissions %}
-  <p class="muted">提出はまだありません。</p>
+  <p class="muted">{{ "条件に合う提出はありません。" if filters else "提出はまだありません。" }}</p>
 {% else %}
 <table class="table">
   <thead><tr>

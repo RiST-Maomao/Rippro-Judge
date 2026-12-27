@@ -6,6 +6,7 @@
   <a href="/contests/{{ contest.id }}/problems">← 問題一覧</a>
   <span class="page-actions">
     {% if problem.editorial and show_editorial %}<a class="btn btn-small btn-ghost" href="/problems/{{ problem.id }}/editorial">解説を見る</a>{% endif %}
+    {% if can_view_all_submissions(contest) %}<a class="btn btn-small btn-ghost" href="/contests/{{ contest.id }}/submissions/all?problem_id={{ problem.id }}&amp;ac=1">みんなの提出を見る</a>{% endif %}
     {% if team and phase == "running" %}<a class="btn btn-small btn-ghost" href="/contests/{{ contest.id }}/clarifications?problem_id={{ problem.id }}">この問題について質問する</a>{% endif %}
     {% if is_admin %}<a class="btn btn-small" href="/admin/problems/{{ problem.id }}">✎ 編集画面に戻る</a>{% endif %}
   </span>
