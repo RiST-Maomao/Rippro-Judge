@@ -194,7 +194,7 @@ tr.solved td { background: var(--ac-row); }
 .standings .score { font-weight: 700; font-size: 1.05rem; }
 .standings small { color: var(--muted); font-weight: normal; }
 .standings tr.me td { outline: 2px solid var(--warn-line); outline-offset: -2px; }
-.standings td.team { font-weight: 600; }
+.standings td.team { min-width: 10em; font-weight: 600; overflow-wrap: anywhere; } /* 問題が多くても、チーム名が 1 文字ずつ縦に並ばないように */
 
 /* code */
 .code-block {
