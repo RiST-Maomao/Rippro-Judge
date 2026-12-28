@@ -83,6 +83,8 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(64))
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # 言語 → 自分で決めたコードのひな形。変えていない言語は入れない。大きくなりうるので、使うときだけ読み込む
+    code_templates: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, deferred=True)
 
     memberships: Mapped[list[TeamMember]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True

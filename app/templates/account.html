@@ -16,4 +16,36 @@
     <button class="btn" type="submit">パスワードを変更</button>
   </form>
 </section>
+<section class="card" id="templates">
+  <h2>コードのひな形</h2>
+  <p class="muted">問題を開いたときに、最初から入っているコードです。よく使うマクロなどを入れておけます。書きかけのコードがある問題では、そちらが出ます。</p>
+  <form method="post" action="/account/templates" class="form" id="template-form">
+    <label>言語
+      <select data-template-language>
+        {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" data-label="{{ lang.label }}" data-monaco="{{ lang.monaco }}" data-syntax="{{ '1' if lang.syntax_check_cmd else '' }}" data-default="{{ lang.template }}">{{ lang.label }}{{ "（変更済み）" if lang.key in code_templates }}</option>{% endfor %}
+      </select>
+    </label>
+    {% for lang in LANGUAGES.values() %}
+    <div class="field" data-template-field="{{ lang.key }}" hidden>
+      <div class="field-head">
+        <span class="field-label">{{ lang.label }} のひな形</span>
+        <span class="muted small" data-syntax-status></span>
+      </div>
+      <input type="hidden" name="language" value="{{ lang.key }}">
+      {# textarea の直後の改行は HTML の決まりで捨てられるので、必ず 1 つ入れておく #}
+      <textarea name="source" rows="18" spellcheck="false" autocomplete="off" class="code" aria-label="{{ lang.label }} のひな形">
+{{ code_templates.get(lang.key, lang.template) }}</textarea>
+    </div>
+    {% endfor %}
+    <div class="actions-left">
+      <button class="btn" type="submit">ひな形を保存</button>
+      <button class="btn btn-ghost" type="button" data-reset-template>もとのひな形に戻す</button>
+      <span class="muted small" data-save-status aria-live="polite"></span>
+    </div>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_url("code_editor.js") }}"></script>
+<script src="{{ static_url("account.js") }}"></script>
 {% endblock %}

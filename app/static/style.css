@@ -244,7 +244,7 @@ tr.solved td { background: var(--ac-row); }
 .filters label { display: flex; align-items: center; gap: .5rem; }
 .filters select, .filters input { width: auto; }
 .custom-run { display: flex; flex-direction: column; gap: .5rem; }
-.custom-run[hidden] { display: none; }
+.custom-run[hidden], .field[hidden] { display: none; }
 .custom-run textarea { resize: vertical; }
 .custom-run pre { margin: 0; min-height: 8em; max-height: 420px; }
 .test-results:empty { display: none; }

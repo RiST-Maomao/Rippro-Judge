@@ -8,9 +8,11 @@ from fastapi import APIRouter, Depends, Form, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import config
 from ..auth import current_user, hash_password, verify_password
 from ..contest import BEFORE, UNSET, contest_phase, team_of
 from ..db import get_db
+from ..judge.languages import LANGUAGES
 from ..models import Submission, Team, TeamMember, User
 from ..web import flash, redirect, render
 from .public import get_visible_contest
@@ -101,9 +103,10 @@ def logout(request: Request):
 
 @router.get("/account")
 def account(request: Request, db: Session = Depends(get_db)):
-    if current_user(request, db) is None:
+    user = current_user(request, db)
+    if user is None:
         return redirect("/login")
-    return render(request, db, "account.html")
+    return render(request, db, "account.html", code_templates=user.code_templates)
 
 
 @router.post("/account/name")
@@ -139,6 +142,35 @@ def change_password(
         user.password_hash = hash_password(password)
         db.commit()
         flash(request, "パスワードを変更しました。", "success")
+    return redirect("/account")
+
+
+@router.post("/account/templates")
+def change_code_templates(
+    request: Request, language: list[str] = Form([]), source: list[str] = Form([]), db: Session = Depends(get_db),
+):
+    """コードのひな形を、言語ごとに保存する。もとのひな形と同じなら、変えていないものとして扱う。"""
+    user = current_user(request, db)
+    if user is None:
+        return redirect("/login")
+    templates = dict(user.code_templates)
+    too_large = []
+    for key, code in zip(language, source):
+        if (lang := LANGUAGES.get(key)) is None:
+            continue
+        code = code.replace("\r\n", "\n")
+        if len(code.encode()) > config.MAX_SOURCE_BYTES:
+            too_large.append(lang.label)
+        templates[key] = code
+        if code == lang.template:
+            del templates[key]
+    if too_large:
+        limit = config.MAX_SOURCE_BYTES // 1024
+        flash(request, f"{'、'.join(too_large)} のひな形が大きすぎます（提出と同じく {limit} KB まで）。保存していません。", "error")
+        return render(request, db, "account.html", status_code=400, code_templates=templates)
+    user.code_templates = templates
+    db.commit()
+    flash(request, "コードのひな形を保存しました。開いたままの問題のページは、再読み込みすると変わります。", "success")
     return redirect("/account")
 
 

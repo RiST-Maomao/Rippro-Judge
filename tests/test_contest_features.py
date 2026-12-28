@@ -1,15 +1,18 @@
 """お知らせ・質問、順位表の凍結、解説、練習提出、問題のコピー、人数上限、アカウント設定のテスト。"""
+import html
 import re
 from datetime import timedelta
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
+from app import config
 from app.contest import freeze_time, is_frozen
 from app.db import SessionLocal
+from app.judge.languages import LANGUAGES
 from app.judge.worker import claim_next
 from app.main import app
-from app.models import AC, IE, WA, WJ, Clarification, Contest, Problem, ProblemAsset, Submission, Team, Testcase
+from app.models import AC, IE, WA, WJ, Clarification, Contest, Problem, ProblemAsset, Submission, Team, Testcase, User
 from app.timeutil import to_epoch_ms, to_input_value, utcnow
 from test_app import PNG_1PX, admin, case, create_team, new_contest, new_problem, submit, user_client  # noqa: F401
 
@@ -422,6 +425,47 @@ def test_account_settings():
     assert login("pass1234") == 200  # 失敗したときは変わっていない
     assert "パスワードを変更しました" in c.post("/account/password", data=new).text
     assert (login("pass1234"), login("new-pass")) == (400, 200)
+
+
+def _editor_template(page: str, lang="cpp") -> str:
+    """提出フォームで、その言語のエディタに最初から入るコード。"""
+    return html.unescape(re.search(rf'<option value="{lang}"[^>]*? data-template="([^"]*)"', page)[1])
+
+
+def test_code_templates(admin):
+    cid = new_contest(admin, "ひな形のコンテスト")
+    pid = new_problem(admin, cid, "A", "ひな形の問題")
+    configure(cid)
+    c, other = (user_client(f"template-{n}@example.com", n) for n in ("a", "b"))
+    for client, team in [(c, "ひな形を変えるチーム"), (other, "ひな形を変えないチーム")]:
+        create_team(client, cid, team)
+    pages = [f"/contests/{cid}/submit", f"/problems/{pid}"]
+    default, python = LANGUAGES["cpp"].template, LANGUAGES["python"].template
+    macro = '\n#define rep(i, n) for (int i = 0; i < (n); i++)\n#define S "a&b"\n\nint main() {\n\trep(i, 3) {}\n}\n'
+    save = lambda **codes: c.post("/account/templates", data={"language": [*codes], "source": [*codes.values()]})  # noqa: E731
+
+    assert [_editor_template(c.get(url).text) for url in pages] == [default] * 2
+    # ブラウザは改行を CRLF で送る。変えていない言語は、もとのひな形のままにする
+    page = save(cpp=macro.replace("\n", "\r\n"), python=python.replace("\n", "\r\n"), unknown="x").text
+    assert "ひな形を保存しました" in page and page.count("（変更済み）") == 1
+    assert re.search(r'<option value="cpp"[^>]* data-syntax="1"', page) and "code_editor.js" in page  # 設定の画面でも構文チェックが動く
+    assert ">\n" + html.escape(macro).replace("&#x27;", "&#39;").replace("&quot;", "&#34;") + "</textarea>" in page  # 先頭の改行も残る
+    assert [_editor_template(c.get(url).text) for url in pages] == [macro] * 2
+    assert _editor_template(c.get(pages[0]).text, "python") == python
+    assert _editor_template(other.get(pages[0]).text) == default  # ほかの人には影響しない
+    with SessionLocal() as db:
+        assert db.scalars(select(User).where(User.name == "a", User.email.like("template-%"))).one().code_templates == {"cpp": macro}
+
+    # 大きすぎるときは保存せず、入力した内容は画面に残す
+    r = save(cpp="// 長い\n" + "x" * config.MAX_SOURCE_BYTES, python="print(1)")
+    assert r.status_code == 400 and "ひな形が大きすぎます" in r.text and "// 長い" in r.text and "print(1)</textarea>" in r.text
+    assert _editor_template(c.get(pages[0]).text) == macro
+
+    save(cpp="")  # 何も書かれていない状態から始めることもできる
+    assert _editor_template(c.get(pages[0]).text) == ""
+    assert "（変更済み）" not in save(cpp=default).text  # もとのひな形に戻す
+    assert _editor_template(c.get(pages[0]).text) == default
+    assert TestClient(app).post("/account/templates", follow_redirects=False).headers["location"] == "/login"
 
 
 def test_names_do_not_break_confirmation(admin):
