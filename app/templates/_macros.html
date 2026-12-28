@@ -24,6 +24,16 @@
 {%- if problem.time_limit_ms == DEFAULT_TIME_LIMIT_MS %}{{ text }}{% else %}<strong>{{ text }}</strong>{% endif %}
 {%- endmacro %}
 
+{# ユーザーの所属チーム（管理者用）。いくつもあるときは、件数だけを出して折りたたむ #}
+{% macro user_teams(user, open=False) -%}
+{%- macro row(m) %}{{ m.team.name }} <span class="muted small">（{{ m.team.contest.name }}）</span>{% endmacro -%}
+{%- if not user.memberships %}<span class="muted">なし</span>
+{%- elif user.memberships|length == 1 %}{{ row(user.memberships[0]) }}
+{%- else %}<details class="team-list"{{ " open" if open }}><summary>{{ user.memberships|length }} チーム</summary>
+  <ul>{% for m in user.memberships %}<li>{{ row(m) }}</li>{% endfor %}</ul></details>
+{%- endif %}
+{%- endmacro %}
+
 {# 模範解答による AC チェックの状態（管理者用） #}
 {% macro check_badge(problem) -%}
 {% set status = problem.solution_status %}

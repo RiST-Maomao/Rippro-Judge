@@ -18,11 +18,10 @@
       <tr>
         <td>{{ r.created_at|jst("%m-%d %H:%M") }}</td>
         <td>{{ r.email }}</td>
-        <td>{% if u %}{{ u.name }}{% else %}<span class="danger">登録なし</span>{% endif %}</td>
+        <td>{% if u %}{{ u.name }}{% if u.suspended %} <span class="badge badge-ng">利用停止中</span>{% endif %}{% else %}<span class="danger">登録なし</span>{% endif %}</td>
         <td class="pre-line">{{ r.message }}</td>
         <td>{% if u %}
           <form method="post" action="/admin/users/{{ u.id }}/password" class="inline-form">
-            <input type="hidden" name="inbox" value="1">
             <input type="text" name="password" minlength="6" placeholder="新しいパスワード" autocomplete="off" required>
             <button class="btn btn-small">変更</button>
           </form>

@@ -30,6 +30,7 @@
       {% if is_admin %}
       <a class="nav-admin" href="/admin">コンテスト管理</a>
       <a class="nav-admin" href="/admin/inbox">リクエスト・質問 <span class="count-badge" data-inbox-badge {{ "hidden" if not inbox_count }}>{{ inbox_count }}</span></a>
+      <a class="nav-admin" href="/admin/users">ユーザー管理</a>
       {% endif %}
     </nav>
     {% endif %}

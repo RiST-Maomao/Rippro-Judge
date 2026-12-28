@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from .. import config, mail
-from ..auth import current_user, hash_password, verify_password
+from ..auth import SUSPENDED_MESSAGE, current_user, hash_password, verify_password
 from ..contest import BEFORE, UNSET, contest_phase, team_of
 from ..db import get_db
 from ..judge.languages import LANGUAGES
@@ -120,6 +120,9 @@ def login(
     if user is None or not verify_password(password, user.password_hash):
         flash(request, "メールアドレスまたはパスワードが違います。", "error")
         return render(request, db, "login.html", status_code=400, email=email)
+    if user.suspended:
+        flash(request, SUSPENDED_MESSAGE, "error")
+        return render(request, db, "login.html", status_code=403, email=email)
     request.session["user_id"] = user.id
     flash(request, f"{user.name} さん、ようこそ。", "success")
     return redirect("/")

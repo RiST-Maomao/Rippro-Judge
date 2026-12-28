@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import user_teams %}
+{% block title %}利用停止{% endblock %}
+{% block content %}
+<p><a href="/admin/users">← ユーザー管理に戻る</a></p>
+<section class="card">
+  <h1>利用停止にする</h1>
+  <table class="table kv">
+    <tr><th>ユーザー名</th><td><strong>{{ target.name }}</strong></td></tr>
+    <tr><th>メールアドレス</th><td>{{ target.email }}</td></tr>
+    <tr><th>所属チーム</th><td>{{ user_teams(target, open=True) }}</td></tr>
+    {% if target.suspended_at %}<tr><th>前回の停止</th><td>{{ target.suspended_at|jst("%Y-%m-%d %H:%M") }}<div class="pre-line">{{ target.suspend_reason }}</div></td></tr>{% endif %}
+  </table>
+  <ul>
+    <li>ログインできなくなります。ログイン中でもすぐに止まり、提出・コードテスト・質問・チームへの参加ができなくなります。</li>
+    <li>これまでの提出、チーム、順位はそのまま残ります。同じチームのほかの人には影響しません。</li>
+    <li>「ユーザー管理」の画面から、いつでも解除できます。</li>
+  </ul>
+  <form method="post" action="/admin/users/{{ target.id }}/suspend" class="form">
+    <label>理由（管理者にだけ見えます）<textarea name="reason" rows="3" maxlength="500" required>{{ reason }}</textarea></label>
+    <label>確認のため、相手のユーザー名「{{ target.name }}」を入力<input name="confirm_name" value="{{ confirm_name }}" autocomplete="off" required></label>
+    <div><button class="btn" type="submit">利用停止にする</button></div>
+  </form>
+</section>
+{% endblock %}

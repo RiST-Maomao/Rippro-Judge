@@ -558,6 +558,13 @@ def test_password_request(admin, outbox, monkeypatch):
     assert "使える連絡先を" in ask(message=" ").text
     assert waiting() == before
 
+    # リクエストが無ければ、管理者でもパスワードを変えられない
+    with SessionLocal() as db:
+        uid = db.scalars(select(User.id).where(User.email == "undelivered@example.com")).one()
+    assert "リクエストが無いので" in admin.post(f"/admin/users/{uid}/password", data={"password": "by-admin"}).text
+    assert _login("undelivered@example.com", "pass1234") == 200
+    assert "/password\"" not in admin.get("/admin/users").text
+
     assert "リクエストを送りました" in ask().text
     ask(message="連絡先を直しました")  # 送り直すと入れ替わる
     ask(email="typo@example.com")
@@ -568,11 +575,12 @@ def test_password_request(admin, outbox, monkeypatch):
 
     # パスワードを変えると、そのリクエストは消える
     with SessionLocal() as db:
-        uid = db.scalars(select(User.id).where(User.email == "undelivered@example.com")).one()
         typo = db.scalars(select(PasswordRequest.id).where(PasswordRequest.email == "typo@example.com")).one()
     assert "6 文字以上" in admin.post(f"/admin/users/{uid}/password", data={"password": "abc"}).text
-    r = admin.post(f"/admin/users/{uid}/password", data={"password": "by-admin", "inbox": "1"})
+    r = admin.post(f"/admin/users/{uid}/password", data={"password": "by-admin"})
     assert r.url.path == "/admin/inbox" and "連絡先を直しました" not in r.text
+    assert _login("undelivered@example.com", "by-admin") == 200
+    admin.post(f"/admin/users/{uid}/password", data={"password": "once-more"})  # 1 回のリクエストで変えられるのは 1 回だけ
     assert _login("undelivered@example.com", "by-admin") == 200
     TestClient(app).post(f"/admin/password-requests/{typo}/delete")  # 管理者でなければ消せない
     assert waiting() == before + 1
@@ -585,6 +593,80 @@ def test_password_request(admin, outbox, monkeypatch):
     assert r.url.path == "/password/help" and "メールを送れません" in r.text
     assert "リクエストを送りました" in ask().text
     assert outbox == []
+
+
+def test_suspend_user(admin):
+    cid = new_contest(admin, "利用停止のコンテスト")
+    pid = new_problem(admin, cid, "A", "停止される人の問題")
+    c, mate = user_client("suspended@example.com", "停止される人"), user_client("mate-s@example.com", "同じチームの人")
+    mate.post(f"/contests/{cid}/team/join", data={"join_code": create_team(c, cid, "停止チーム")})
+    submit(c, pid, "print(1)")
+    with SessionLocal() as db:
+        uid = db.scalars(select(User.id).where(User.email == "suspended@example.com")).one()
+        before = db.scalars(select(Submission.id).where(Submission.user_id == uid)).all()
+    url, data = f"/admin/users/{uid}/suspend", {"reason": "<b>迷惑行為</b>", "confirm_name": "停止される人"}
+    table = lambda: mate.get(f"/contests/{cid}/standings").text.split("<main")[1].split("</main>")[0]  # noqa: E731
+    standings = table()
+    assert "停止チーム" in standings
+
+    # 管理者だけができる。理由とユーザー名が合わなければ止めない
+    for path in (url, f"/admin/users/{uid}/unsuspend"):
+        assert c.post(path, data=data, follow_redirects=False).headers["location"] == "/admin/login"
+    page = admin.get(url).text
+    assert "停止チーム" in page and "利用停止のコンテスト" in page and "前回の停止" not in page
+    assert "理由を" in admin.post(url, data=data | {"reason": " "}).text
+    r = admin.post(url, data=data | {"confirm_name": "別の人"})
+    assert r.status_code == 400 and "ユーザー名が違います" in r.text and "&lt;b&gt;迷惑行為" in r.text
+    assert _login("suspended@example.com", "pass1234") == 200
+
+    assert "利用停止にしました" in admin.post(url, data=data).text
+    page = admin.get("/admin/users").text
+    assert "利用停止中（1）" in page and "&lt;b&gt;迷惑行為" in page
+
+    # ログイン中でも、次の操作から何もできない。理由は本人には見せない
+    test = {"problem_id": pid, "language": "python", "source": "print(1)", "stdin": ""}
+    assert c.post("/api/test", json=test).status_code == 401
+    page = c.get("/").text
+    assert "利用停止中です" in page and "迷惑行為" not in page and "ログアウト" not in page
+    assert submit(c, pid, "print(2)").url.path == "/login"
+    for wrong, status in (("wrong-pass", 400), ("pass1234", 403)):  # パスワードを知らない人には、停止中だと教えない
+        r = TestClient(app).post("/login", data={"email": "suspended@example.com", "password": wrong})
+        assert r.status_code == status and ("利用停止中です" in r.text) == (status == 403)
+
+    # 所属・提出・順位はそのままで、同じチームの人は今までどおり使える
+    with SessionLocal() as db:
+        assert db.scalars(select(Submission.id).where(Submission.user_id == uid)).all() == before
+    assert table() == standings
+    assert mate.get(f"/contests/{cid}/submissions").status_code == 200 and "停止される人" in mate.get(f"/contests/{cid}").text
+
+    # 解除すると、もう一度ログインして使える。停止した記録は残る。停止中でなければ削除できない
+    assert f"/admin/users/{uid}/delete" in admin.get("/admin/users").text
+    assert "解除しました" in admin.post(f"/admin/users/{uid}/unsuspend").text
+    assert f"/admin/users/{uid}/delete" not in admin.get("/admin/users").text
+    assert "利用停止中のアカウントだけ" in admin.post(f"/admin/users/{uid}/delete").text
+    assert "利用停止中（" not in admin.get("/admin/users").text and "前回の停止" in admin.get(url).text
+    assert _login("suspended@example.com", "pass1234") == 200
+    c.post("/login", data={"email": "suspended@example.com", "password": "pass1234"})
+    assert "停止チーム" in c.get(f"/contests/{cid}").text
+
+    # 停止中なら削除でき、提出はチームに残る
+    admin.post(url, data=data)
+    assert "suspended@example.com を削除しました" in admin.post(f"/admin/users/{uid}/delete").text
+    assert admin.get(url).status_code == 404
+    with SessionLocal() as db:
+        assert db.get(Submission, before[0]).user_id is None
+
+
+def test_user_list_folds_teams(admin):
+    c = user_client("many-teams@example.com", "たくさん参加した人")
+    row = lambda: admin.get("/admin/users").text.split("many-teams@example.com</td>")[1].split("</td>")[0]  # noqa: E731
+    assert "なし" in row()
+    for i in range(3):
+        create_team(c, new_contest(admin, f"折りたたみ {i}"), f"チーム {i} 組")
+        assert ("<details" in row()) == (i > 0)  # 1 つだけなら、そのまま出す
+    assert "3 チーム</summary>" in row() and "チーム 2 組" in row()
+    page = admin.get("/admin").text
+    assert 'href="/admin/users">ユーザー管理</a>' in page and 'class="subnav"' not in page
 
 
 def test_send_mail(monkeypatch, caplog):

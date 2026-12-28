@@ -1,36 +1,64 @@
 {% extends "base.html" %}
-{% block title %}アカウント管理{% endblock %}
+{% from "_macros.html" import user_teams %}
+{% block title %}ユーザー管理{% endblock %}
 {% block content %}
-<p><a href="/admin">← コンテスト管理に戻る</a></p>
+<h1>ユーザー管理</h1>
 
-<h1>アカウント（{{ users|length }}）</h1>
-<p class="muted small">アカウントは全てのコンテストで共通です。チームからの除外は各コンテストの「チーム」から行えます。</p>
-{% if users %}
-<table class="table">
-  <thead><tr><th>#</th><th>ユーザー名</th><th>メールアドレス</th><th>所属チーム</th><th>パスワード再設定</th><th></th></tr></thead>
-  <tbody>
-  {% for u in users %}
-    <tr>
-      <td>{{ u.id }}</td>
-      <td>{{ u.name }}</td>
-      <td>{{ u.email }}</td>
-      <td>{% for m in u.memberships %}{{ m.team.name }} <span class="muted small">（{{ m.team.contest.name }}）</span>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">なし</span>{% endfor %}</td>
-      <td>
-        <form method="post" action="/admin/users/{{ u.id }}/password" class="inline-form">
-          <input type="text" name="password" minlength="6" placeholder="新しいパスワード" required>
-          <button class="btn btn-small btn-ghost">変更</button>
-        </form>
-      </td>
-      <td>
-        <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline" onsubmit="return confirm(this.dataset.confirm)" data-confirm="アカウント {{ u.email }} を削除しますか？（提出はチームに残ります）">
-          <button class="link danger">削除</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p class="muted">アカウントはまだありません。</p>
+{% set suspended = users|selectattr("suspended")|list %}
+{% if suspended %}
+<section class="card">
+  <h2>利用停止中（{{ suspended|length }}）</h2>
+  <div class="scroll-x">
+  <table class="table">
+    <thead><tr><th>ユーザー名</th><th>メールアドレス</th><th>停止した日時</th><th>理由</th><th></th><th></th></tr></thead>
+    <tbody>
+    {% for u in suspended %}
+      <tr>
+        <td>{{ u.name }}</td>
+        <td>{{ u.email }}</td>
+        <td>{{ u.suspended_at|jst("%Y-%m-%d %H:%M") }}</td>
+        <td class="pre-line">{{ u.suspend_reason }}</td>
+        <td><form method="post" action="/admin/users/{{ u.id }}/unsuspend" class="inline"><button class="btn btn-small">解除</button></form></td>
+        <td>
+          <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline" onsubmit="return confirm(this.dataset.confirm)"
+            data-confirm="アカウント {{ u.email }} を削除しますか？ 元には戻せません。提出はチームに残ります。利用停止の記録も消えて、同じメールアドレスで登録し直せるようになります。">
+            <button class="link danger">削除</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
 {% endif %}
+
+<section class="card">
+  <h2>ユーザー（{{ users|length }}）</h2>
+  <p class="muted small">アカウントは全てのコンテストで共通です。チームからの除外は各コンテストの「チーム」から行えます。削除できるのは、利用停止中の人だけです。パスワードは、本人からリクエストが届いたときだけ「リクエスト・質問」で変更できます。</p>
+  {% if users %}
+  <div class="scroll-x">
+  <table class="table">
+    <thead><tr><th>#</th><th>ユーザー名</th><th>メールアドレス</th><th>所属チーム</th><th>利用停止</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td>{{ u.id }}</td>
+        <td>{{ u.name }}</td>
+        <td>{{ u.email }}</td>
+        <td>{{ user_teams(u) }}</td>
+        <td class="suspend-cell">
+          {% if u.suspended %}<span class="badge badge-ng">停止中</span>
+          {% else %}<a href="/admin/users/{{ u.id }}/suspend">停止する</a>
+          {% if u.suspended_at %}<div class="muted small">前回 {{ u.suspended_at|jst("%m-%d") }}<br>{{ u.suspend_reason|truncate(30) }}</div>{% endif %}{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">ユーザーはまだいません。</p>
+  {% endif %}
+</section>
 {% endblock %}

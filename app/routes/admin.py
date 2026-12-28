@@ -90,7 +90,6 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
     return render(
         request, db, "admin/contests.html", contests=contests,
         team_counts=team_counts, problem_counts=count_problems(db), unanswered=unanswered_counts(db),
-        user_count=db.scalar(select(func.count()).select_from(User)),
     )
 
 
@@ -329,6 +328,7 @@ _NUMBER_FIELDS = {
 }
 _CASE_FIELD = re.compile(r"(sample|case)-(new)?(\d+)-(name|input|output|note)")
 MAX_CASE_NAME = 100
+SUSPEND_REASON_MAX = 500
 MAX_ASSET_BYTES = 2 * 1024 * 1024
 MAX_FORM_ITEMS = 20_000  # 既定の 1000 では、大量のテストケースをまとめて登録・削除できない
 MAX_TEXT_BYTES = 64 * 1024 * 1024  # 既定の 1 MB では、大きい入力を欄に貼り付けられない
@@ -1066,29 +1066,83 @@ def delete_password_request(request_id: int, request: Request, db: Session = Dep
 
 
 @router.post("/users/{user_id}/password")
-def reset_password(
-    user_id: int, request: Request, password: str = Form(""), inbox: str = Form(""), db: Session = Depends(get_db),
-):
+def reset_password(user_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db)):
+    """本人からの再設定のリクエストに応えて、パスワードを変える。リクエストの無い人のパスワードは変えられない。"""
     if r := _guard(request):
         return r
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(404)
-    if error := password_error(password, password):
+    user = _get_user(db, user_id)
+    if db.scalar(select(PasswordRequest.id).where(PasswordRequest.email == user.email)) is None:
+        flash(request, f"{user.name}（{user.email}）からの再設定のリクエストが無いので、パスワードは変えられません。", "error")
+    elif error := password_error(password, password):
         flash(request, error, "error")
     else:
         set_password(db, user, password)
         db.commit()
         flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。新しいパスワードを本人に伝えてください。", "success")
-    return redirect("/admin/inbox" if inbox else "/admin/users")
+    return redirect("/admin/inbox")
+
+
+def _get_user(db: Session, user_id: int) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(404)
+    return user
+
+
+@router.get("/users/{user_id}/suspend")
+def suspend_form(user_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    return render(request, db, "admin/suspend.html", target=_get_user(db, user_id), reason="", confirm_name="")
+
+
+@router.post("/users/{user_id}/suspend")
+def suspend_user(
+    user_id: int, request: Request, reason: str = Form(""), confirm_name: str = Form(""), db: Session = Depends(get_db),
+):
+    """アカウントを利用停止にする。所属・提出・順位には触らないので、解除すれば元どおりに使える。"""
+    if r := _guard(request):
+        return r
+    user = _get_user(db, user_id)
+    if user.suspended:
+        flash(request, f"{user.name}（{user.email}）は、すでに利用停止中です。", "info")
+        return redirect("/admin/users")
+    reason, confirm_name = reason.replace("\r\n", "\n").strip(), confirm_name.strip()
+    error = None
+    if not reason or len(reason) > SUSPEND_REASON_MAX:
+        error = f"理由を、{SUSPEND_REASON_MAX} 文字以内で入力してください。"
+    elif confirm_name != user.name:
+        error = "入力したユーザー名が違います。止める相手が合っているか確かめてください。"
+    if error:
+        flash(request, error, "error")
+        return render(
+            request, db, "admin/suspend.html", status_code=400, target=user, reason=reason, confirm_name=confirm_name,
+        )
+    user.suspended, user.suspended_at, user.suspend_reason = True, utcnow(), reason
+    db.commit()
+    flash(request, f"{user.name}（{user.email}）を利用停止にしました。", "success")
+    return redirect("/admin/users")
+
+
+@router.post("/users/{user_id}/unsuspend")
+def unsuspend_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    user = _get_user(db, user_id)
+    user.suspended = False  # 停止した日時と理由は、後から見られるように残す
+    db.commit()
+    flash(request, f"{user.name}（{user.email}）の利用停止を解除しました。もう一度ログインすると使えます。", "success")
+    return redirect("/admin/users")
 
 
 @router.post("/users/{user_id}/delete")
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
-    user = db.get(User, user_id)
-    if user is not None:
+    user = _get_user(db, user_id)
+    if not user.suspended:  # 元に戻せないので、まず利用停止にしてもらう
+        flash(request, "削除できるのは、利用停止中のアカウントだけです。", "error")
+    else:
         db.delete(user)  # 所属も消える。提出はチームのものとして残る
         db.commit()
         flash(request, f"アカウント {user.email} を削除しました。", "success")

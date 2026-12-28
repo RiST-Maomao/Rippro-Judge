@@ -85,6 +85,9 @@ def verify_admin_password(password: str) -> bool:
     return hmac.compare_digest(password.encode(), config.ADMIN_PASSWORD.encode())
 
 
+SUSPENDED_MESSAGE = "このアカウントは利用停止中です。心当たりが無いときは、管理者に連絡してください。"
+
+
 def current_user(request: Request, db: Session) -> User | None:
     user_id = request.session.get("user_id")
     if user_id is None:
@@ -92,6 +95,10 @@ def current_user(request: Request, db: Session) -> User | None:
     user = db.get(User, user_id)
     if user is None:
         request.session.pop("user_id", None)
+    elif user.suspended:  # ログイン中に利用停止になった。ログアウトさせて、次に表示するページで知らせる
+        request.session.pop("user_id", None)
+        request.session["flash"] = [*request.session.get("flash", []), ["error", SUSPENDED_MESSAGE]]
+        return None
     return user
 
 

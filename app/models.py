@@ -87,6 +87,11 @@ class User(Base):
     code_templates: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, deferred=True)
     # 確認メールや再設定メールのリンクを開いて、このアドレスにメールが届くと分かっているか
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 利用停止中か。停止中はログインできない（所属・提出・順位は変えない）
+    suspended: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 最後に停止した日時と理由（管理者にだけ見せる。解除しても残す）
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suspend_reason: Mapped[str] = mapped_column(Text, default="")
 
     memberships: Mapped[list[TeamMember]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
