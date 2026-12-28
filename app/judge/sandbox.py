@@ -311,6 +311,15 @@ _ALLOC_FAILURE_MARKERS = (
     b"bad_alloc", b"Cannot allocate memory", b"out of memory", b"OutOfMemoryError", b"MemoryError",
 )
 
+STDERR_TAIL_BYTES = 4096
+_SIGNAL_REASONS = {
+    signal.SIGSEGV: "不正なメモリアクセス（配列の範囲外や、深すぎる再帰など）",
+    signal.SIGBUS: "不正なメモリアクセス",
+    signal.SIGFPE: "計算のエラー（0 での割り算など）",
+    signal.SIGABRT: "異常終了（assert の失敗や、受け止められていない例外など）",
+    signal.SIGXFSZ: "出力が多すぎます",
+} if hasattr(signal, "SIGXFSZ") else {}  # Windows には無いシグナルがある
+
 
 @dataclass
 class ExecResult:
@@ -319,7 +328,8 @@ class ExecResult:
     time_ms: int
     memory_kb: int
     output: bytes = b""
-    stderr: bytes = b""  # 末尾だけ
+    stderr: bytes = b""  # 末尾の STDERR_TAIL_BYTES だけ
+    reason: str = ""  # RE の理由（標準エラー出力から分かるときは空のことがある）
     message: str = ""  # 判定プログラムのメッセージ
     dialog: str | None = None  # インタラクティブ問題のやりとり（コードテストと AC チェックのときだけ記録する）
 
@@ -360,7 +370,7 @@ def run_program(ws: Workspace, lang, stdin, stdout, time_limit_ms: int, memory_m
     time_ms = int(res.cpu_sec * 1000)
     failed = res.signal is not None or res.exit_code != 0
     with open(err_path, "rb") as f:
-        f.seek(max(0, err_path.stat().st_size - 4096))
+        f.seek(max(0, err_path.stat().st_size - STDERR_TAIL_BYTES))
         stderr_tail = f.read()
     if res.wall_timeout or res.cpu_sec > tl or res.signal == signal.SIGXCPU:
         status = "TLE"
@@ -374,4 +384,9 @@ def run_program(ws: Workspace, lang, stdin, stdout, time_limit_ms: int, memory_m
         status = "RE"
     else:
         status = "OK"
-    return ExecResult(status=status, time_ms=time_ms, memory_kb=res.max_rss_kb, stderr=stderr_tail)
+    reason = ""
+    if status == "RE" and res.signal is not None:
+        reason = _SIGNAL_REASONS.get(res.signal, f"シグナル {res.signal} で終了しました")
+    elif status == "RE" and not stderr_tail.strip():
+        reason = f"終了コード {res.exit_code} で終了しました（0 以外は実行時エラーになります）"
+    return ExecResult(status=status, time_ms=time_ms, memory_kb=res.max_rss_kb, stderr=stderr_tail, reason=reason)

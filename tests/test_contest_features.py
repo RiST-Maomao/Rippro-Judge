@@ -206,7 +206,7 @@ def test_practice_submissions_after_the_end(admin):
         db.commit()
     configure(cid, start=-60, end=-5)
 
-    # 既定では終了後に提出できない
+    # 設定のチェックを外すと、終了後に提出できない
     assert "終了したため提出できません" in early.get(f"/problems/{pid}").text
     assert "コンテスト時間外" in submit(early, pid).text
 
@@ -223,6 +223,25 @@ def test_practice_submissions_after_the_end(admin):
     # 練習は順位表に影響せず、終了後に作ったチームも載らない。問題一覧の AC には反映される
     assert standings_rows(early, cid) == ["1 参加したチーム 0"]
     assert "v-ac" in early.get(f"/contests/{cid}/problems").text
+
+
+def test_practice_is_open_by_default(admin):
+    r = admin.post("/admin/contests/new", data={"name": "既定の設定のコンテスト"})
+    assert re.search(r'name="practice_open" checked', r.text)
+
+
+def test_submit_page_shows_input_and_output_from_the_start(admin):
+    cid = new_contest(admin, "コードテストのコンテスト")
+    pid = new_problem(admin, cid, "A")
+    tester = user_client("tester@example.com", "Tester")
+    create_team(tester, cid, "試す人")
+    submit_page, problem_page = (tester.get(path).text for path in (f"/contests/{cid}/submit", f"/problems/{pid}"))
+    assert "<h1>コードテスト・提出</h1>" in submit_page
+    assert re.search(r'class="custom-run"\s*>', submit_page) and "data-custom-stdout" in submit_page
+    assert "data-toggle-custom" not in submit_page
+    # 問題ページでは、「自由入力で実行」を押すまで閉じておく
+    assert re.search(r'class="custom-run" hidden\s*>', problem_page) and "data-custom-stdout" not in problem_page
+    assert "data-toggle-custom" in problem_page
 
 
 def test_running_contest_is_judged_before_practice(admin):
@@ -266,6 +285,43 @@ def test_editorial_is_hidden_until_the_end(admin):
     for path in (f"/problems/{pid}", f"/contests/{cid}/problems"):
         assert url in reader.get(path).text
     assert reader.get(f"/problems/{plain}/editorial").status_code == 404
+
+
+def test_everyones_submissions_are_visible_after_the_end(admin):
+    cid = new_contest(admin, "振り返りのコンテスト")
+    p1, p2 = new_problem(admin, cid, "A", "一問目"), new_problem(admin, cid, "B", "二問目")
+    writer, viewer = user_client("writer@example.com", "Writer"), user_client("viewer@example.com", "Viewer")
+    guest = TestClient(app)
+    create_team(writer, cid, "書いたチーム")
+    own = int(str(submit(writer, p1).url).rsplit("/", 1)[1])
+    solved, wrong = add_submission(p1, "書いたチーム", AC, 9), add_submission(p2, "書いたチーム", WA, 8)
+    page = f"/contests/{cid}/submissions/all"
+
+    def listed(client, query="") -> set[int]:
+        return {int(i) for i in re.findall(r'href="/submissions/(\d+)"', client.get(page + query).text)}
+
+    # 開催中と、終了しても順位表の最終結果を発表するまでは見られない
+    for settings in ({"end": 5}, {"end": -1, "freeze_minutes": 30}, {"end": None}, {"end": -1, "visible": False}):
+        configure(cid, **{"freeze_minutes": 0, "visible": True, **settings})
+        assert viewer.get(page).status_code == 404 and viewer.get(f"/submissions/{solved}").status_code == 404
+        assert page not in viewer.get(f"/contests/{cid}").text
+    configure(cid, end=-1, freeze_minutes=30, visible=True)
+    admin.post(f"/admin/contests/{cid}/standings/reveal", data={"reveal": "1"})
+    assert listed(viewer) == {own, solved, wrong}
+
+    configure(cid, end=-1, freeze_minutes=0)
+    assert page in viewer.get(f"/contests/{cid}").text and page in viewer.get(f"/problems/{p1}").text
+    assert listed(viewer, f"?problem_id={p1}") == {own, solved}
+    assert listed(viewer, "?ac=1") == listed(viewer, f"?problem_id={p1}&ac=1") == {solved}
+    assert "条件に合う提出はありません" in viewer.get(f"{page}?problem_id={p2}&ac=1").text
+    assert "// 書いたチーム のコード" in viewer.get(f"/submissions/{solved}").text
+    # 提出した人の名前は、ほかのチームには出さない。再提出のボタンも出さない
+    assert "提出者: Writer" in writer.get(f"/submissions/{own}").text
+    assert "提出者" not in viewer.get(f"/submissions/{own}").text
+    assert "編集して再提出" not in viewer.get(f"/submissions/{own}").text
+    # ログインしていない人には見せない
+    assert guest.get(page, follow_redirects=False).headers["location"] == "/login"
+    assert guest.get(f"/submissions/{solved}").status_code == 404
 
 
 def test_resubmit_loads_only_own_code(admin):

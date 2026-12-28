@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .auth import current_user, is_admin
 from .clarifications import published_times, unanswered_counts
-from .contest import BEFORE, PHASE_LABELS, RUNNING, contest_phase, is_practice, team_of
+from .contest import BEFORE, PHASE_LABELS, RUNNING, can_view_all_submissions, contest_phase, is_practice, team_of
 from .judge.checker import JUDGE_MODES
 from .judge.languages import LANGUAGES
 from .models import DEFAULT_TIME_LIMIT_MS, PENDING_STATUSES, Contest, Team
@@ -27,6 +27,7 @@ templates.env.globals["DEFAULT_TIME_LIMIT_MS"] = DEFAULT_TIME_LIMIT_MS
 templates.env.globals["PHASE_LABELS"] = PHASE_LABELS
 templates.env.globals["phase_of"] = contest_phase
 templates.env.globals["is_practice"] = is_practice
+templates.env.globals["can_view_all_submissions"] = can_view_all_submissions
 templates.env.globals["LANGUAGES"] = LANGUAGES
 templates.env.globals["JUDGE_MODES"] = JUDGE_MODES
 templates.env.globals["STATEMENT_SECTIONS"] = STATEMENT_SECTIONS

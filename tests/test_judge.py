@@ -432,3 +432,26 @@ def test_python_syntax_check():
     diags = syntax_check(_lang("python"), "x = 1\nif x = 2:\n    pass\n")
     assert diags and diags[0].line == 2 and diags[0].severity == "error"
     assert syntax_check(_lang("python"), "print(1)\n") == []
+
+
+def test_code_test_shows_why_it_failed():
+    """コードテストでは、標準エラー出力と実行時エラーの理由を見せる。"""
+    from app.judge.codetest import run_tests
+
+    def result(key, src):
+        return run_tests(LANGUAGES[key], src, 5000, 256, [("free", b"", None)]).results[0]
+
+    r = result("python", "a = [1, 2]\nprint('before')\nprint(a[5])\n")
+    assert (r.verdict, r.output, r.reason) == ("RE", "before\n", "")
+    assert 'File "main.py", line 3' in r.stderr and "IndexError: list index out of range" in r.stderr
+
+    main = "#include <bits/stdc++.h>\nusing namespace std;\nint main(){ %s }"
+    r = result("cpp", main % 'cerr << "debug" << endl; cout << 1 << endl;')
+    assert (r.verdict, r.stderr, r.reason) == ("OK", "debug\n", "")
+    assert "メモリアクセス" in result("cpp", main % "int* volatile p = nullptr; *p = 1;").reason
+    assert "0 での割り算" in result("cpp", main % "volatile int a = 0; cout << 10 / a;").reason
+    r = result("cpp", main % "vector<int> v(3); v.at(5);")
+    assert "異常終了" in r.reason and "out_of_range" in r.stderr
+    assert "終了コード 3" in result("cpp", main % "return 3;").reason
+    r = result("cpp", main % "for (int i = 0; i < 9999; i++) cerr << i << endl;")
+    assert r.stderr.startswith("(省略)...\n") and r.stderr.endswith("9998\n") and len(r.stderr) < 5000

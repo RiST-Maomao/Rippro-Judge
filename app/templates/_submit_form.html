@@ -1,3 +1,4 @@
+{# 「コードテスト・提出」のページ（problems がある）では、標準入力と標準出力を最初から出す。問題ページでは「自由入力で実行」を押すと標準入力が開く #}
 {% set closed = phase == "ended" and not contest.practice_open and not is_admin %}
 {% if closed %}
 <p class="flash flash-warn">コンテストは終了したため提出できません。サンプルや自由入力での実行はできます。</p>
@@ -39,12 +40,18 @@
   <div class="actions-left">
     <button class="btn" type="submit" {{ 'disabled' if closed }}>提出する</button>
     <button class="btn btn-ghost" type="button" data-run-samples>▶ サンプルを全部試す</button>
-    <button class="btn btn-ghost" type="button" data-toggle-custom>自由入力で実行</button>
+    {% if problems is not defined %}<button class="btn btn-ghost" type="button" data-toggle-custom>自由入力で実行</button>{% endif %}
   </div>
-  <div class="custom-run" hidden>
-    <label>標準入力<textarea rows="5" class="code" data-custom-stdin spellcheck="false"></textarea></label>
+  <div class="custom-run" {{ 'hidden' if problems is not defined }}>
+    <label>標準入力<textarea rows="{{ 8 if problems is defined else 5 }}" class="code" data-custom-stdin spellcheck="false"></textarea></label>
     <div><button class="btn btn-small" type="button" data-run-custom>▶ 実行</button></div>
+    {% if problems is defined %}
+    <div class="field">
+      <div class="field-head"><span class="field-label">標準出力</span><span class="muted small" data-custom-status aria-live="polite"></span></div>
+      <pre class="code-block" data-custom-stdout tabindex="0" aria-label="標準出力"></pre>
+    </div>
+    {% endif %}
   </div>
   <div class="test-results" aria-live="polite"></div>
-  <p class="muted small">「サンプルを全部試す」「自由入力で実行」は提出にはならず、順位表にも影響しません。</p>
+  <p class="muted small">「サンプルを全部試す」と自由入力での実行は提出にはならず、順位表にも影響しません。</p>
 </form>

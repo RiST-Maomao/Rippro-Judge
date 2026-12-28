@@ -9,7 +9,7 @@
 <table class="table kv">
   <tr><th>提出時刻</th><td>{{ sub.submitted_at|jst }}{% if is_practice(contest, sub) %} <span class="badge">練習</span> <span class="muted small">コンテスト終了後の提出のため、順位表には反映されません</span>{% endif %}</td></tr>
   <tr><th>問題</th><td><a href="/problems/{{ sub.problem.id }}">{{ sub.problem.label }} - {{ sub.problem.title }}</a></td></tr>
-  <tr><th>チーム</th><td>{{ sub.team.name }}{% if sub.user %} <span class="muted">（提出者: {{ sub.user.name }}）</span>{% endif %}</td></tr>
+  <tr><th>チーム</th><td>{{ sub.team.name }}{% if sub.user and (is_admin or (team and team.id == sub.team_id)) %} <span class="muted">（提出者: {{ sub.user.name }}）</span>{% endif %}</td></tr>
   <tr><th>言語</th><td>{{ LANGUAGES[sub.language].label if sub.language in LANGUAGES else sub.language }}</td></tr>
   <tr><th>結果</th><td>{{ verdict(sub.status) }}{% if sub.status in PENDING_STATUSES %} <span class="muted">ジャッジ中です。自動で更新されます…</span>{% endif %}</td></tr>
   {% if sub.time_ms is not none %}<tr><th>実行時間</th><td>{{ sub.time_ms }} ms</td></tr>{% endif %}

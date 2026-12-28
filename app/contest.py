@@ -52,6 +52,11 @@ def can_view_editorial(contest: Contest, admin: bool) -> bool:
     return admin or (contest.visible and contest_phase(contest) == ENDED)
 
 
+def can_view_all_submissions(contest: Contest) -> bool:
+    """ほかのチームの提出を参加者が見られるか。終了するまでと、順位表の最終結果を発表するまでは見せない。"""
+    return contest.visible and contest_phase(contest) == ENDED and not is_frozen(contest)
+
+
 def freeze_time(contest: Contest) -> datetime | None:
     """順位表を凍結する時刻。凍結しない設定か、終了時刻が無ければ None。"""
     if not contest.freeze_minutes or contest.end_at is None:

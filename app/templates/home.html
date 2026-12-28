@@ -74,6 +74,7 @@
     <li>誤答として数えるのは WA / RE / TLE / MLE です。CE（コンパイルエラー）はペナルティになりません。</li>
     {% if contest.freeze_minutes and contest.end_at %}<li>終了の {{ contest.freeze_minutes }} 分前から順位表を凍結します。最終結果は終了後に運営が発表します。</li>{% endif %}
     {% if contest.practice_open and contest.end_at %}<li>終了後も練習として提出できます（順位表には反映されません）。</li>{% endif %}
+    {% if contest.end_at %}<li>終了後は、ほかのチームの提出（コードと結果）も見られるようになります{{ "（順位表の最終結果の発表後）" if contest.freeze_minutes }}。</li>{% endif %}
     <li>判定: <strong>AC</strong> 正解 / <strong>WA</strong> 不正解 / <strong>CE</strong> コンパイルエラー / <strong>RE</strong> 実行時エラー / <strong>TLE</strong> 実行時間超過 / <strong>MLE</strong> メモリ超過</li>
   </ul>
 </section>
