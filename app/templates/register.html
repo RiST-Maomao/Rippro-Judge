@@ -10,6 +10,7 @@
     {% if mail_mode != "off" %}
     <label class="check"><input type="checkbox" name="confirm_email" value="1" {{ 'checked' if confirm_email }}> メールアドレスの確認メールを送る（任意）</label>
     {% endif %}
+    <label class="check"><input type="checkbox" name="agree" value="1" required {{ 'checked' if agree }}> <span><a href="/terms" target="_blank">利用規約</a>と<a href="/privacy" target="_blank">プライバシーポリシー</a>に同意する</span></label>
     <button class="btn" type="submit">作成する</button>
   </form>
   <p class="muted small">

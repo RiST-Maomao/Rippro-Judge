@@ -45,6 +45,9 @@ MAIL_FROM = _env("MAIL_FROM")
 # メールに書くリンクの先頭。Render では自動で設定される（アクセスしてきた人が送る Host ヘッダーは信用しない）。
 SITE_URL = (_env("SITE_URL") or _env("RENDER_EXTERNAL_URL") or "http://localhost:8000").rstrip("/")
 
+# 利用規約とプライバシーポリシーに載せる問い合わせ先（メールアドレスや URL）。空なら、部員に連絡するよう書く。
+CONTACT = _env("CONTACT")
+
 # HTTPS で配信する本番環境では 1 にする（Cookie に Secure 属性を付ける）。
 SESSION_HTTPS_ONLY = _env("SESSION_HTTPS_ONLY", "0") == "1"
 

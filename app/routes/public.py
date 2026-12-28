@@ -48,6 +48,16 @@ def home(request: Request, db: Session = Depends(get_db)):
     )
 
 
+@router.get("/terms")
+def terms(request: Request, db: Session = Depends(get_db)):
+    return render(request, db, "terms.html", contact=config.CONTACT)
+
+
+@router.get("/privacy")
+def privacy(request: Request, db: Session = Depends(get_db)):
+    return render(request, db, "privacy.html", contact=config.CONTACT)
+
+
 @router.get("/contests")
 def contest_list(request: Request, db: Session = Depends(get_db)):
     admin = is_admin(request)

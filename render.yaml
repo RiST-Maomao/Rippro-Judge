@@ -19,6 +19,9 @@ services:
         sync: false
       - key: MAIL_FROM
         sync: false
+      # 利用規約とプライバシーポリシーに載せる問い合わせ先。空のままでも動く
+      - key: CONTACT
+        sync: false
       - key: WALL_TIME_FACTOR
         value: "10"
       # DB は外部の無料 PostgreSQL（Neon など）を推奨。作成時に接続 URL を入力する。

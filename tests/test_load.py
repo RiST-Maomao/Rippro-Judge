@@ -30,7 +30,7 @@ def site():
     """(管理者と参加者を兼ねるクライアント, 問題の id)。with で開くと、本番と同じく全アクセスを 1 つのイベントループで受ける。"""
     with TestClient(app) as client:
         client.post("/admin/login", data={"password": "admin-pass"})
-        client.post("/register", data={"email": "load@example.com", "name": "負荷", "password": "pass1234"})
+        client.post("/register", data={"agree": "1", "email": "load@example.com", "name": "負荷", "password": "pass1234"})
         cid = new_contest(client, "混雑するコンテスト")
         create_team(client, cid, "混雑チーム")
         yield client, new_problem(client, cid, "A")

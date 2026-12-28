@@ -89,7 +89,7 @@ def set_password(db: Session, user: User, password: str) -> None:
 
 @router.get("/register")
 def register_form(request: Request, db: Session = Depends(get_db)):
-    return render(request, db, "register.html", email="", name="", confirm_email=True, mail_mode=mail.mode())
+    return render(request, db, "register.html", email="", name="", agree=False, confirm_email=True, mail_mode=mail.mode())
 
 
 @router.post("/register")
@@ -99,16 +99,19 @@ def register(
     email: str = Form(""),
     name: str = Form(""),
     password: str = Form(""),
+    agree: str = Form(""),
     confirm_email: str = Form(""),
     db: Session = Depends(get_db),
 ):
     email, name = email.strip().lower(), _clean(name)
     error = _email_error(db, email) or _name_error(db, name) or password_error(password, password)
+    if not error and not agree:
+        error = "アカウントを作るには、利用規約とプライバシーポリシーへの同意が必要です。"
     if error:
         flash(request, error, "error")
         return render(
             request, db, "register.html", status_code=400,
-            email=email, name=name, confirm_email=bool(confirm_email), mail_mode=mail.mode(),
+            email=email, name=name, agree=bool(agree), confirm_email=bool(confirm_email), mail_mode=mail.mode(),
         )
 
     user = User(email=email, name=name, password_hash=hash_password(password))

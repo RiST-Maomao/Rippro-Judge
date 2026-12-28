@@ -27,7 +27,7 @@ def admin():
 
 def user_client(email, name, password="pass1234"):
     c = TestClient(app)
-    r = c.post("/register", data={"email": email, "name": name, "password": password})
+    r = c.post("/register", data={"agree": "1", "email": email, "name": name, "password": password})
     assert r.status_code == 200, r.text
     return c
 
@@ -86,9 +86,9 @@ def test_full_flow(admin):
     alice = user_client("alice@example.com", "Alice")
     bob = user_client("bob@example.com", "Bob")
     carol = user_client("carol@example.com", "Carol")
-    r = TestClient(app).post("/register", data={"email": "ALICE@example.com", "name": "x", "password": "xxxxxx"})
+    r = TestClient(app).post("/register", data={"agree": "1", "email": "ALICE@example.com", "name": "x", "password": "xxxxxx"})
     assert r.status_code == 400  # 大文字小文字違いも重複
-    r = TestClient(app).post("/register", data={"email": "not-an-email", "name": "x", "password": "xxxxxx"})
+    r = TestClient(app).post("/register", data={"agree": "1", "email": "not-an-email", "name": "x", "password": "xxxxxx"})
     assert r.status_code == 400
     r = TestClient(app).post("/login", data={"login": "alice@example.com", "password": "wrong"})
     assert r.status_code == 400

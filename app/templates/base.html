@@ -61,7 +61,7 @@
   {% block content %}{% endblock %}
 </main>
 <footer class="wrap footer">
-  RiPPro Judge
+  RiPPro Judge · <a href="/terms">利用規約</a> · <a href="/privacy">プライバシーポリシー</a>
   {% if not is_admin %}· <a href="/admin/login">管理者ログイン</a>{% else %}·
     <form method="post" action="/admin/logout" class="inline"><button class="link">管理者ログアウト</button></form>
   {% endif %}

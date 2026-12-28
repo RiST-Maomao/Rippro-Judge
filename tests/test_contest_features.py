@@ -442,16 +442,32 @@ def test_home_page():
     assert "はじめかた" in page and 'href="/register"' in page and 'href="/contests"' in page
     for name in ("top.css", "top.js"):
         assert c.get(f"/static/{name}").status_code == 200
-    page = c.post("/register", data={"email": "home@example.com", "name": "ホーム確認", "password": "pass1234"})
+    page = c.post("/register", data={"agree": "1", "email": "home@example.com", "name": "ホーム確認", "password": "pass1234"})
     assert page.url.path == "/contests"  # 登録・ログインの後は、参加するコンテストを選ぶ画面へ
     assert c.get("/problems").url.path != "/"
     page = c.post("/logout")
     assert page.url.path == "/" and "アカウント作成" in page.text
 
 
+def test_terms_and_privacy(monkeypatch):
+    c = TestClient(app)
+    page = c.get("/register").text
+    for path, title in (("/terms", "利用規約"), ("/privacy", "プライバシーポリシー")):
+        assert page.count(f'href="{path}"') == 2  # 同意の欄とフッター
+        assert f"<h1>{title}</h1>" in c.get(path).text and "部員に連絡してください" in c.get(path).text
+    new = {"email": "agree@example.com", "name": "同意する人", "password": "pass1234"}
+    r = c.post("/register", data=new)  # 画面を通さずに送っても、同意が無ければ作れない
+    assert r.status_code == 400 and "同意が必要です" in r.text and 'value="agree@example.com"' in r.text
+    assert _login("agree@example.com", "pass1234") == 400
+    assert c.post("/register", data={**new, "agree": "1"}).url.path == "/contests"
+    assert _login("agree@example.com", "pass1234") == 200
+    monkeypatch.setattr(config, "CONTACT", "contact@example.com")
+    assert all('href="mailto:contact@example.com"' in c.get(path).text for path in ("/terms", "/privacy"))
+
+
 def test_icon_and_bookmark_hint():
     c = TestClient(app)
-    page = c.post("/register", data={"email": "bookmark@example.com", "name": "栞", "password": "pass1234"}).text
+    page = c.post("/register", data={"agree": "1", "email": "bookmark@example.com", "name": "栞", "password": "pass1234"}).text
     assert "このサイトをブックマークできます" in page and "ブックマーク" not in c.get("/").text  # 作成した直後だけ
     icons = re.findall(r'<link rel="(?:icon|apple-touch-icon)" href="([^"]*)"', page)
     assert [c.get(url).headers["content-type"] for url in icons] == ["image/svg+xml", "image/png", "image/png"]
@@ -471,7 +487,7 @@ def test_login_with_name_or_email():
     user_client("upper@example.com", "ÉCOLE")
     assert _login("ÉCOLE", "pass1234") == 200
     for name, message in [("LOGIN 太郎", "既に使われています"), ("ÉCOLE", "既に使われています"), ("by-name@example.com", "形のユーザー名は使えません")]:
-        new = {"email": "by-name-3@example.com", "name": name, "password": "pass1234"}
+        new = {"agree": "1", "email": "by-name-3@example.com", "name": name, "password": "pass1234"}
         assert message in TestClient(app).post("/register", data=new).text
         assert message in other.post("/account/name", data={"current": "pass1234", "name": name}).text
     assert _login("by-name-3@example.com", "pass1234") == 400
@@ -614,7 +630,7 @@ def test_confirmation_mail(outbox, monkeypatch):
     user_client("no-mail@example.com", "送らない人")
     assert outbox == []
     c = TestClient(app)
-    r = c.post("/register", data={"email": "mail@example.com", "name": "送る人", "password": "pass1234", "confirm_email": "1"})
+    r = c.post("/register", data={"agree": "1", "email": "mail@example.com", "name": "送る人", "password": "pass1234", "confirm_email": "1"})
     assert "確認メールを送りました" in r.text and [m[0] for m in outbox] == ["mail@example.com"]
     assert "確認済み" not in c.get("/account").text
     assert "続けて何度も送ることはできません" in c.post("/account/verify").text and len(outbox) == 1
