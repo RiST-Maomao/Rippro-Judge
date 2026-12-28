@@ -422,3 +422,13 @@ def test_account_settings():
     assert login("pass1234") == 200  # 失敗したときは変わっていない
     assert "パスワードを変更しました" in c.post("/account/password", data=new).text
     assert (login("pass1234"), login("new-pass")) == (400, 200)
+
+
+def test_names_do_not_break_confirmation(admin):
+    """名前に ' が入っていても、必ず確認が出る。"""
+    cid = new_contest(admin, "確認のコンテスト")
+    c = user_client("quote@example.com", "O'Brien")
+    c.post(f"/contests/{cid}/team/create", data={"team_name": "Let's AC"})
+    page = admin.get(f"/admin/contests/{cid}/teams").text
+    assert "O&#39;Brien" in page and "Let&#39;s AC" in page
+    assert set(re.findall(r'onsubmit="([^"]*)"', page)) == {"return confirm(this.dataset.confirm)"}

@@ -22,7 +22,7 @@
         </form>
       </td>
       <td>
-        <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline" onsubmit="return confirm('アカウント {{ u.email }} を削除しますか？（提出はチームに残ります）')">
+        <form method="post" action="/admin/users/{{ u.id }}/delete" class="inline" onsubmit="return confirm(this.dataset.confirm)" data-confirm="アカウント {{ u.email }} を削除しますか？（提出はチームに残ります）">
           <button class="link danger">削除</button>
         </form>
       </td>
