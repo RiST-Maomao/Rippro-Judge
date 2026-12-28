@@ -65,6 +65,13 @@ RUN printf '{"c": "%s", "python": "%s", "pypy": "%s", "java": "%s", "rust": "%s"
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# 提出コードを実行するユーザー judge の番号を、自動で付いた 999 から、ほかで使われていなさそうなものに変える。
+# プロセス数の上限（RLIMIT_NPROC）には、同じマシンで動く他人のコンテナの、同じ番号のユーザーの分も数えられる。
+# 999 はよく使われるので、上限に届いてスレッドを作れず、Go と JavaScript が全て RE になることがある。
+# （上の useradd の行で決めると、処理系を全部入れ直すことになるので、ここで変える）
+RUN usermod --uid 47291 judge
+
 COPY app ./app
 
 # アプリ本体は root で動かす（提出コードを judge ユーザーに切り替えて実行するため）。
