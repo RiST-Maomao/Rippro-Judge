@@ -881,8 +881,14 @@ def test_code_templates(admin):
 def test_names_do_not_break_confirmation(admin):
     """名前に ' が入っていても、必ず確認が出る。"""
     cid = new_contest(admin, "確認のコンテスト")
+    with SessionLocal() as db:
+        db.get(Contest, cid).name = "It's a contest"
+        db.commit()
     c = user_client("quote@example.com", "O'Brien")
     c.post(f"/contests/{cid}/team/create", data={"team_name": "Let's AC"})
     page = admin.get(f"/admin/contests/{cid}/teams").text
     assert "O&#39;Brien" in page and "Let&#39;s AC" in page
-    assert set(re.findall(r'onsubmit="([^"]*)"', page)) == {"return confirm(this.dataset.confirm)"}
+    settings = admin.get(f"/admin/contests/{cid}").text
+    assert 'data-confirm="コンテスト「It&#39;s a contest」' in settings
+    for html in (page, settings):
+        assert set(re.findall(r'onsubmit="([^"]*)"', html)) == {"return confirm(this.dataset.confirm)"}
