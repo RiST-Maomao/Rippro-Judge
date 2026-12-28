@@ -4,12 +4,12 @@
 <section class="card">
   <h1>アカウント設定</h1>
   <dl class="account-info">
+    <dt>ユーザー名</dt>
+    <dd class="account-name">{{ user.name }}</dd>
     <dt>メールアドレス</dt>
     <dd>{{ user.email }}
       {% if user.email_verified %}<span class="badge badge-on">確認済み</span>
       {% elif mail_mode != "off" %}<form method="post" action="/account/verify" class="inline"><button class="link small">確認メールを送る</button></form>{% endif %}</dd>
-    <dt>ユーザー名</dt>
-    <dd>{{ user.name }}</dd>
   </dl>
   <div class="actions-left">
     {% for key, label in items.items() %}<a class="btn" href="/account/{{ key }}">{{ label }}の変更</a>{% endfor %}

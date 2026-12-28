@@ -432,8 +432,91 @@ def test_team_size_limit(admin):
     assert "参加しました" in c.post(f"/contests/{cid}/team/join", data={"join_code": code}).text
 
 
-def _login(email, password) -> int:
-    return TestClient(app).post("/login", data={"email": email, "password": password}).status_code
+def _login(login, password) -> int:
+    return TestClient(app).post("/login", data={"login": login, "password": password}).status_code
+
+
+def test_login_with_name_or_email():
+    c = user_client("by-name@example.com", "Login 太郎")
+    assert "ユーザー名（メールアドレスでも可）" in TestClient(app).get("/login").text
+    for login in ("Login 太郎", " login  太郎 ", "by-name@example.com", "By-Name@Example.com"):
+        r = TestClient(app).post("/login", data={"login": login, "password": "pass1234"})
+        assert r.status_code == 200 and "Login 太郎 さん、ようこそ" in r.text
+    for login, password in (("Login 太郎", "wrong"), ("Login", "pass1234"), ("", "pass1234"), ("%", "pass1234")):
+        assert _login(login, password) == 400
+
+    # 同じ名前（大文字と小文字の違いだけも）と、メールアドレスの形の名前は、新しく付けられない
+    other = user_client("by-name-2@example.com", "Login 次郎")
+    user_client("upper@example.com", "ÉCOLE")
+    assert _login("ÉCOLE", "pass1234") == 200
+    for name, message in [("LOGIN 太郎", "既に使われています"), ("ÉCOLE", "既に使われています"), ("by-name@example.com", "形のユーザー名は使えません")]:
+        new = {"email": "by-name-3@example.com", "name": name, "password": "pass1234"}
+        assert message in TestClient(app).post("/register", data=new).text
+        assert message in other.post("/account/name", data={"current": "pass1234", "name": name}).text
+    assert _login("by-name-3@example.com", "pass1234") == 400
+    assert "を変更しました" in c.post("/account/name", data={"current": "pass1234", "name": "LOGIN 太郎"}).text  # 自分の名前の書き方は変えられる
+
+
+def test_name_login_failures_per_day(admin):
+    user_client("limited@example.com", "回数の人")
+    guess = lambda login="回数の人", password="wrong": TestClient(app).post("/login", data={"login": login, "password": password})  # noqa: E731
+
+    def yesterday():
+        with SessionLocal() as db:
+            db.execute(update(User).where(User.email == "limited@example.com").values(login_failed_on="2020-01-01"))
+            db.commit()
+
+    for left in (4, 3, 2, 1):
+        assert f"今日はあと {left} 回" in guess().text
+    r = guess()
+    assert r.status_code == 400 and "今日はもうユーザー名ではログインできません" in r.text
+    r = guess(password="pass1234")  # 正しいパスワードでも、その日は入れない
+    assert r.status_code == 429 and "今日はもうユーザー名ではログインできません" in r.text
+    # 日が変わると数え直す
+    yesterday()
+    assert "今日はあと 4 回" in guess().text
+
+    # メールアドレスは数えないし、止めない。ログインできると数え直しになる
+    assert [guess().status_code for _ in range(5)] == [400] * 4 + [429]
+    r = guess("limited@example.com")
+    assert r.status_code == 400 and "今日は" not in r.text
+    assert guess(password="pass1234").status_code == 429
+    assert guess("limited@example.com", "pass1234").status_code == 200
+    assert "今日はあと 4 回" in guess().text
+    assert guess(password="pass1234").status_code == 200
+    assert "今日はあと 4 回" in guess().text
+    assert "今日は" not in guess("いない人").text
+
+    # パスワードを再設定しても、数え直しになる
+    for _ in range(5):
+        guess()
+    assert guess(password="pass1234").status_code == 429
+    TestClient(app).post("/password/request", data={"email": "limited@example.com", "message": "内線 1"})
+    with SessionLocal() as db:
+        uid = db.scalars(select(User.id).where(User.email == "limited@example.com")).one()
+    admin.post(f"/admin/users/{uid}/password", data={"password": "renewed"})
+    assert guess(password="renewed").status_code == 200
+
+
+def test_login_with_name_shared_before_unique_names():
+    """昔は同じ名前でも登録できた。その人たちは、パスワードで見分ける。"""
+    with SessionLocal() as db:
+        for n, password in enumerate(("first-pass", "second-pass", "same-pass", "same-pass")):
+            db.add(User(email=f"shared-{n}@example.com", name="同じ名前", password_hash=auth.hash_password(password)))
+        db.add(User(email="shared-4@example.com", name="shared-0@example.com", password_hash=auth.hash_password("fifth-pass")))
+        db.commit()
+    for n, password in enumerate(("first-pass", "second-pass")):
+        c = TestClient(app)
+        assert c.post("/login", data={"login": "同じ名前", "password": password}).status_code == 200
+        assert f"shared-{n}@example.com" in c.get("/account").text
+    for _ in range(6):  # 同じ名前のほかの人がログインしても、失敗には数えない
+        assert _login("同じ名前", "first-pass") == 200
+    assert _login("同じ名前", "second-pass") == 200
+    r = TestClient(app).post("/login", data={"login": "同じ名前", "password": "same-pass"})
+    assert r.status_code == 400 and "メールアドレスでログインしてください" in r.text
+    assert [_login("shared-2@example.com", "same-pass"), _login("同じ名前", "wrong")] == [200, 400]
+    # ほかの人のメールアドレスを名前にしていても、そのアドレスの人が優先される
+    assert [_login("shared-0@example.com", "first-pass"), _login("shared-0@example.com", "fifth-pass")] == [200, 400]
 
 
 def test_account_settings():
@@ -467,6 +550,28 @@ def test_account_settings():
     assert "changed@example.com" in page and "変更後" in page
     assert [_login("account@example.com", "new-pass"), _login("changed@example.com", "pass1234")] == [400, 400]
     assert _login("changed@example.com", "new-pass") == 200
+
+
+def test_name_can_be_changed_three_times():
+    c = user_client("rename@example.com", "改名 0")
+    rename = lambda name, current="pass1234": c.post("/account/name", data={"current": current, "name": name})  # noqa: E731
+    page = c.get("/account/name").text
+    assert "あと <strong>3 回</strong>" in page
+    assert '現在のユーザー名<input value="改名 0" disabled>' in page and '新しいユーザー名<input name="name" value=""' in page
+    # 変わらなかったときは数えない
+    for name, current in (("改名 1", "wrong"), ("改名 0", "pass1234"), ("", "pass1234"), ("x@example.com", "pass1234")):
+        assert rename(name, current).status_code == 400
+    assert "今と同じ" in rename("改名 0").text and "あと <strong>3 回</strong>" in c.get("/account/name").text
+    for n in (1, 2, 3):
+        assert "ユーザー名を変更しました" in rename(f"改名 {n}").text
+        page = c.get("/account/name").text
+        assert (f"あと <strong>{3 - n} 回</strong>" in page) == (n < 3)
+    assert "もう変更できません" in page and 'name="current"' not in page
+    r = rename("改名 4")
+    assert r.status_code == 400 and "3 回までです" in r.text
+    assert "改名 3" in c.get("/account").text and "改名 4" not in c.get("/account").text
+    # ほかの項目は今までどおり変えられる
+    assert "メールアドレスを変更しました" in c.post("/account/email", data={"current": "pass1234", "email": "renamed@example.com"}).text
 
 
 @pytest.fixture
@@ -531,7 +636,7 @@ def test_password_reset(outbox, monkeypatch):
     assert _login("forgot@example.com", "reset-pass") == 200
 
     # ログインしたまま忘れた人は、再設定するとアカウント設定に戻る
-    c.post("/login", data={"email": "forgot@example.com", "password": "reset-pass"})
+    c.post("/login", data={"login": "forgot@example.com", "password": "reset-pass"})
     with SessionLocal() as db:
         logged_in = auth.reset_token(db.scalars(select(User).where(User.email == "forgot@example.com")).one())
     r = c.post("/password/reset", data={"token": logged_in, "password": "third-pass", "confirm": "third-pass"})
@@ -630,7 +735,7 @@ def test_suspend_user(admin):
     assert "利用停止中です" in page and "迷惑行為" not in page and "ログアウト" not in page
     assert submit(c, pid, "print(2)").url.path == "/login"
     for wrong, status in (("wrong-pass", 400), ("pass1234", 403)):  # パスワードを知らない人には、停止中だと教えない
-        r = TestClient(app).post("/login", data={"email": "suspended@example.com", "password": wrong})
+        r = TestClient(app).post("/login", data={"login": "suspended@example.com", "password": wrong})
         assert r.status_code == status and ("利用停止中です" in r.text) == (status == 403)
 
     # 所属・提出・順位はそのままで、同じチームの人は今までどおり使える
@@ -646,7 +751,7 @@ def test_suspend_user(admin):
     assert "利用停止中のアカウントだけ" in admin.post(f"/admin/users/{uid}/delete").text
     assert "利用停止中（" not in admin.get("/admin/users").text and "前回の停止" in admin.get(url).text
     assert _login("suspended@example.com", "pass1234") == 200
-    c.post("/login", data={"email": "suspended@example.com", "password": "pass1234"})
+    c.post("/login", data={"login": "suspended@example.com", "password": "pass1234"})
     assert "停止チーム" in c.get(f"/contests/{cid}").text
 
     # 停止中なら削除でき、提出はチームに残る
@@ -702,7 +807,7 @@ def test_code_templates(admin):
     cid = new_contest(admin, "ひな形のコンテスト")
     pid = new_problem(admin, cid, "A", "ひな形の問題")
     configure(cid)
-    c, other = (user_client(f"template-{n}@example.com", n) for n in ("a", "b"))
+    c, other = (user_client(f"template-{n}@example.com", f"ひな形 {n}") for n in ("a", "b"))
     for client, team in [(c, "ひな形を変えるチーム"), (other, "ひな形を変えないチーム")]:
         create_team(client, cid, team)
     pages = [f"/contests/{cid}/submit", f"/problems/{pid}"]
@@ -720,7 +825,7 @@ def test_code_templates(admin):
     assert _editor_template(c.get(pages[0]).text, "python") == python
     assert _editor_template(other.get(pages[0]).text) == default  # ほかの人には影響しない
     with SessionLocal() as db:
-        assert db.scalars(select(User).where(User.name == "a", User.email.like("template-%"))).one().code_templates == {"cpp": macro}
+        assert db.scalars(select(User).where(User.name == "ひな形 a", User.email.like("template-%"))).one().code_templates == {"cpp": macro}
 
     # 大きすぎるときは保存せず、入力した内容は画面に残す
     r = save(cpp="// 長い\n" + "x" * config.MAX_SOURCE_BYTES, python="print(1)")

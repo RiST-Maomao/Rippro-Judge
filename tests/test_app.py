@@ -90,10 +90,10 @@ def test_full_flow(admin):
     assert r.status_code == 400  # 大文字小文字違いも重複
     r = TestClient(app).post("/register", data={"email": "not-an-email", "name": "x", "password": "xxxxxx"})
     assert r.status_code == 400
-    r = TestClient(app).post("/login", data={"email": "alice@example.com", "password": "wrong"})
+    r = TestClient(app).post("/login", data={"login": "alice@example.com", "password": "wrong"})
     assert r.status_code == 400
     c = TestClient(app)
-    assert c.post("/login", data={"email": "Alice@Example.com", "password": "pass1234"}).status_code == 200
+    assert c.post("/login", data={"login": "Alice@Example.com", "password": "pass1234"}).status_code == 200
 
     # コンテスト一覧に表示される
     assert "新歓コンテスト" in alice.get("/").text

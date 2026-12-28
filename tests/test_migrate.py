@@ -57,7 +57,7 @@ def test_upgrade_legacy_db_keeps_data(tmp_path):
         assert len(conn.execute(text("SELECT join_code FROM team")).scalar()) == 8
         # 既存の提出が外部キーの連鎖削除で消えていない
         assert conn.execute(text("SELECT count(*) FROM submission")).scalar() == 1
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0012"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0014"
         # 後から追加した機能は、既存のコンテストでは全て「使わない」設定になる
         assert conn.execute(text(
             "SELECT freeze_minutes, revealed_at, practice_open, max_team_size FROM contest"
@@ -154,3 +154,4 @@ def test_existing_accounts_keep_default_templates(tmp_path):
         user = db.get(User, 1)
         assert (user.code_templates, user.email_verified) == ({}, False)
         assert (user.suspended, user.suspended_at, user.suspend_reason) == (False, None, "")
+        assert (user.login_failures, user.login_failed_on, user.name_changes) == (0, "", 0)

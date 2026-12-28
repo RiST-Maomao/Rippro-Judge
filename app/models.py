@@ -74,7 +74,7 @@ class Contest(Base):
 
 
 class User(Base):
-    """参加者個人のアカウント（メールアドレスでログインする）。"""
+    """参加者個人のアカウント（ユーザー名かメールアドレスでログインする）。"""
 
     __tablename__ = "users"
 
@@ -92,6 +92,11 @@ class User(Base):
     # 最後に停止した日時と理由（管理者にだけ見せる。解除しても残す）
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     suspend_reason: Mapped[str] = mapped_column(Text, default="")
+    # ユーザー名でのログインに失敗した回数と、それを数えた日（日本時間の YYYY-MM-DD）。日が変わると数え直す
+    login_failures: Mapped[int] = mapped_column(Integer, default=0)
+    login_failed_on: Mapped[str] = mapped_column(String(10), default="")
+    # ユーザー名を変更した回数（合計で何回までかは routes/auth.py）
+    name_changes: Mapped[int] = mapped_column(Integer, default=0)
 
     memberships: Mapped[list[TeamMember]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
