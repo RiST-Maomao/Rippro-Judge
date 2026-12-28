@@ -21,6 +21,7 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.filters["jst"] = fmt_jst
 templates.env.filters["elapsed"] = fmt_elapsed
 templates.env.filters["input_dt"] = to_input_value
+templates.env.filters["epoch_ms"] = to_epoch_ms
 templates.env.filters["statement"] = render_statement
 templates.env.globals["PENDING_STATUSES"] = PENDING_STATUSES
 templates.env.globals["DEFAULT_TIME_LIMIT_MS"] = DEFAULT_TIME_LIMIT_MS

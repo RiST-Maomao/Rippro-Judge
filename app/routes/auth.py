@@ -116,9 +116,10 @@ def register(
     db.commit()
     request.session["user_id"] = user.id
     flash(request, "アカウントを作成しました。参加するコンテストを選んで、チームを作成するか参加してください。", "success")
+    flash(request, "Ctrl + D（Mac は ⌘ + D）で、このサイトをブックマークできます。", "info")
     if confirm_email and mail.mode() != "off" and mail.queue_confirmation(tasks, user):
         flash(request, f"{user.email} に確認メールを送りました。リンクを開かなくても、サイトは使えます。", "info")
-    return redirect("/")
+    return redirect("/contests")
 
 
 @router.get("/login")
@@ -173,7 +174,7 @@ def login(request: Request, login: str = Form(""), password: str = Form(""), db:
         return render(request, db, "login.html", status_code=403, login=login)
     request.session["user_id"] = user.id
     flash(request, f"{user.name} さん、ようこそ。", "success")
-    return redirect("/")
+    return redirect("/contests")
 
 
 @router.post("/logout")

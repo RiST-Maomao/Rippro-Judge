@@ -235,7 +235,7 @@ def test_practice_submissions_after_the_end(admin):
     assert "コンテスト時間外" in submit(early, pid).text
 
     configure(cid, start=-60, end=-5, practice_open=True)
-    assert "練習できます" in early.get("/").text
+    assert "練習できます" in early.get("/contests").text
     assert "練習として採点され" in early.get(f"/problems/{pid}").text
     create_team(late, cid, "後から来たチーム")
     for client in (early, late):
@@ -434,6 +434,27 @@ def test_team_size_limit(admin):
 
 def _login(login, password) -> int:
     return TestClient(app).post("/login", data={"login": login, "password": password}).status_code
+
+
+def test_home_page():
+    c = TestClient(app)
+    page = c.get("/").text
+    assert "はじめかた" in page and 'href="/register"' in page and 'href="/contests"' in page
+    for name in ("top.css", "top.js"):
+        assert c.get(f"/static/{name}").status_code == 200
+    page = c.post("/register", data={"email": "home@example.com", "name": "ホーム確認", "password": "pass1234"})
+    assert page.url.path == "/contests"  # 登録・ログインの後は、参加するコンテストを選ぶ画面へ
+    assert c.get("/problems").url.path != "/"
+    page = c.post("/logout")
+    assert page.url.path == "/" and "アカウント作成" in page.text
+
+
+def test_icon_and_bookmark_hint():
+    c = TestClient(app)
+    page = c.post("/register", data={"email": "bookmark@example.com", "name": "栞", "password": "pass1234"}).text
+    assert "このサイトをブックマークできます" in page and "ブックマーク" not in c.get("/").text  # 作成した直後だけ
+    icons = re.findall(r'<link rel="(?:icon|apple-touch-icon)" href="([^"]*)"', page)
+    assert [c.get(url).headers["content-type"] for url in icons] == ["image/svg+xml", "image/png", "image/png"]
 
 
 def test_login_with_name_or_email():

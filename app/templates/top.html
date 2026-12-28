@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "_macros.html" import verdict %}
+{% block title %}ホーム{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ static_url("top.css") }}">{% endblock %}
+{% block flashes %}{% endblock %}{# ロゴの下に隠れないよう、上に出す #}
+{% block hero %}
+{% if flashes %}<div class="wrap top-flashes">{% include "_flashes.html" %}</div>{% endif %}
+<section class="top-hero">
+  <div class="wrap top-hero-inner">
+    <div class="top-intro">
+      <h1>{% include "_wordmark.html" %}</h1>
+      <p class="top-lead">はじめての <span class="lead-ac">AC</span> を、ここで。</p>
+      <p class="top-sub">ブラウザだけで参加できる、RiPPro のプログラミングコンテストです。</p>
+      <div class="top-actions">
+        {% if groups.running %}
+        <a class="top-btn" href="{{ "/contests/%d"|format(groups.running[0].id) if groups.running|length == 1 else "/contests" }}">開催中のコンテストへ</a>
+        {% else %}
+        <a class="top-btn" href="/contests">コンテストを見る</a>
+        {% endif %}
+        {% if not user %}<a class="top-btn top-btn-line" href="/register">アカウント作成</a>{% endif %}
+      </div>
+    </div>
+
+    {# 飾り: コードを提出して AC になるまで #}
+    <div class="judge" aria-hidden="true">
+      <div class="judge-bar"><span>A - A + B</span><span>main.cpp</span></div>
+      <pre class="judge-code"><span><i>#include</i> <b>&lt;iostream&gt;</b></span><span><i>using namespace</i> std;</span><span> </span><span><i>int</i> main() {</span><span>  <i>int</i> a, b;</span><span>  cin &gt;&gt; a &gt;&gt; b;</span><span>  cout &lt;&lt; a + b &lt;&lt; endl;</span><span>}</span></pre>
+      <div class="judge-result">
+        <div class="judge-cases">{% for i in range(12) %}<span style="--i: {{ i }}"></span>{% endfor %}</div>
+        <div class="judge-verdict"><span class="judge-wj">WJ</span><span class="judge-ac">AC</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block content %}
+<section class="top-section">
+  <div class="top-head"><h2>コンテスト</h2><a href="/contests">すべて見る</a></div>
+  {% if groups.running or groups.before %}
+  <ul class="top-contests" data-now="{{ now_ms }}">
+    {% for key in ("running", "before") %}{% for c in groups[key][:4] %}
+    {% set target = c.end_at if key == "running" else c.start_at %}
+    <li class="top-contest {{ "is-running" if key == "running" }}">
+      <div>
+        <p class="top-state">{{ "開催中" if key == "running" else "開催予定" }}</p>
+        <h3><a href="/contests/{{ c.id }}">{{ c.name }}</a></h3>
+        <p class="top-when">{% if c.start_at %}{{ c.start_at|jst("%Y-%m-%d %H:%M") }}{% if c.end_at %} 〜 {{ c.end_at|jst("%Y-%m-%d %H:%M" if c.end_at|jst("%Y-%m-%d") != c.start_at|jst("%Y-%m-%d") else "%H:%M") }}{% else %} 開始{% endif %}{% else %}開始時刻は未定です{% endif %}</p>
+      </div>
+      {% if target %}<p class="top-left">{{ "終了まで" if key == "running" else "開始まで" }}<strong data-until="{{ target|epoch_ms }}">--:--:--</strong></p>{% endif %}
+      <a class="btn {{ "btn-ghost" if key != "running" }}" href="/contests/{{ c.id }}">{{ "詳細" if key != "running" else "開く" if c.id in joined else "参加する" }}</a>
+    </li>
+    {% endfor %}{% endfor %}
+  </ul>
+  {% else %}
+  <p class="top-empty">今、予定されているコンテストはありません。{% if groups.ended %}<a href="/contests">終了したコンテスト</a>の問題は、今も見られます。{% endif %}</p>
+  {% endif %}
+</section>
+
+<div class="top-columns">
+  <section class="top-section">
+    <h2>はじめかた</h2>
+    <ol class="top-steps">
+      <li><h3>アカウントを作る</h3><p>一度作れば、どのコンテストにも使えます。</p></li>
+      <li><h3>チームを決める</h3><p>作るか、招待コードで友だちのチームに入ります。1 人でもかまいません。</p></li>
+      <li><h3>問題を解いて提出する</h3><p>サンプルで試してから提出すると、その場で判定が出ます。</p></li>
+    </ol>
+    <p class="muted small">使える言語: {{ LANGUAGES.values()|map(attribute="label")|join("、") }}</p>
+  </section>
+  <section class="top-section">
+    <h2>判定の見かた</h2>
+    <dl class="top-verdicts">
+      {% for status, meaning in [
+        ("AC", "正解です。"), ("WA", "答えが違います。"), ("TLE", "実行に時間がかかりすぎています。"),
+        ("MLE", "メモリを使いすぎています。"), ("RE", "実行中にエラーで止まりました。"), ("CE", "コンパイルできませんでした。ペナルティはありません。"),
+      ] %}<dt>{{ verdict(status) }}</dt><dd>{{ meaning }}</dd>{% endfor %}
+    </dl>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url("top.js") }}"></script>{% endblock %}

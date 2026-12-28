@@ -75,11 +75,10 @@ code { background: var(--soft-2); padding: 0 .3em; border-radius: 4px; }
 /* header */
 .topbar { background: var(--card); border-bottom: 3px solid var(--primary); }
 .topbar-inner { display: flex; align-items: center; gap: 24px; min-height: 56px; flex-wrap: wrap; }
-.brand { font-weight: 700; font-size: 1.1rem; color: var(--text); text-decoration: none; }
+.brand { font-weight: 700; font-size: 1.1rem; color: var(--accent); text-decoration: none; }
 .nav { display: flex; gap: 2px 16px; flex: 1; flex-wrap: wrap; }
 .nav a { color: var(--text); text-decoration: none; white-space: nowrap; }
 .nav a:hover { color: var(--accent); }
-.nav-admin { color: var(--accent) !important; font-weight: 600; }
 .account { display: flex; align-items: center; gap: 12px; }
 @media (max-width: 900px) { /* 1 行に入らないので、残り時間と名前を上の段、メニューを下の段に分ける */
   .topbar-inner { gap: 4px 16px; padding-top: 8px; padding-bottom: 8px; }
