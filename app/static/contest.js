@@ -115,11 +115,15 @@
 (function () {
   const NAME = "rippro-code-test-tab";
   const link = document.querySelector("[data-code-test-tab]");
-  // 「コードテスト・提出」を開いているタブの中では、ふつうのリンクとして使う
-  if (!link || window.name === NAME || location.pathname === link.pathname) return;
+  const onCodeTest = /^\/contests\/\d+\/submit$/.test(location.pathname);
+  // 名前は、別のページに移ってもタブに残る。問題文などを見ているときは、もうコードテスト用のタブではない
+  // （提出の結果は、コードテストから移ってきたものなので、そのまま使い回す）
+  if (window.name === NAME && !onCodeTest && !location.pathname.startsWith("/submissions/")) window.name = "";
+  if (!link || onCodeTest) return; // コードテストのページの中では、ふつうのリンクとして使う
 
   link.addEventListener("click", (e) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (window.name === NAME) window.name = ""; // 今のタブではなく、別のタブで開く
     // 空の URL で開くと、すでに開いているタブは中身（標準入力や結果）を保ったまま手に入る
     const tab = window.open("", NAME);
     if (!tab) return; // ブラウザに止められたら、このページで開く
