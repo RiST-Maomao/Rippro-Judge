@@ -14,6 +14,11 @@ services:
         sync: false # 作成時にダッシュボードで入力する
       - key: SESSION_HTTPS_ONLY
         value: "1"
+      # パスワードの再設定メールを送るとき（README の「メールについて」）。空のままでも動く
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
       - key: WALL_TIME_FACTOR
         value: "10"
       # DB は外部の無料 PostgreSQL（Neon など）を推奨。作成時に接続 URL を入力する。

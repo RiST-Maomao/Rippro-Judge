@@ -4,12 +4,17 @@
 <section class="card narrow">
   <h1>アカウント作成</h1>
   <form method="post" action="/register" class="form">
-    <label>メールアドレス<input type="email" name="email" value="{{ email }}" maxlength="254" required autofocus></label>
-    <label>名前（チームメンバーに表示されます）<input name="name" value="{{ name }}" maxlength="32" required></label>
-    <label>パスワード（6 文字以上）<input type="password" name="password" minlength="6" required></label>
+    <label>メールアドレス<input type="email" name="email" value="{{ email }}" maxlength="254" autocomplete="username" required autofocus></label>
+    <label>ユーザー名（チームメンバーに表示されます）<input name="name" value="{{ name }}" maxlength="32" required></label>
+    <label>パスワード（6 文字以上）<input type="password" name="password" minlength="6" autocomplete="new-password" required></label>
+    {% if mail_mode != "off" %}
+    <label class="check"><input type="checkbox" name="confirm_email" value="1" {{ 'checked' if confirm_email }}> メールアドレスの確認メールを送る（任意）</label>
+    {% endif %}
     <button class="btn" type="submit">作成する</button>
   </form>
-  <p class="muted small">作成後、参加するコンテストのページでチームを作成するか、招待コードでチームに参加します。<br>
+  <p class="muted small">
+    {% if mail_mode != "off" %}確認メールで、パスワードを忘れたときのメールが届くかを確かめられます。<br>{% endif %}
+    作成後、参加するコンテストのページでチームを作成するか、招待コードでチームに参加します。<br>
     登録済みの場合は <a href="/login">ログイン</a></p>
 </section>
 {% endblock %}

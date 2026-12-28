@@ -1,28 +1,27 @@
 {% extends "base.html" %}
 {% block title %}アカウント設定{% endblock %}
 {% block content %}
-<section class="card narrow">
+<section class="card">
   <h1>アカウント設定</h1>
-  <form method="post" action="/account/name" class="form">
-    <label>メールアドレス<input type="email" value="{{ user.email }}" disabled></label>
-    <label>名前（チームメンバーに表示されます）<input name="name" value="{{ user.name }}" maxlength="32" required></label>
-    <button class="btn" type="submit">名前を変更</button>
-  </form>
-  <h2>パスワードの変更</h2>
-  <form method="post" action="/account/password" class="form">
-    <label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required></label>
-    <label>新しいパスワード（6 文字以上）<input type="password" name="password" minlength="6" autocomplete="new-password" required></label>
-    <label>新しいパスワード（確認）<input type="password" name="confirm" minlength="6" autocomplete="new-password" required></label>
-    <button class="btn" type="submit">パスワードを変更</button>
-  </form>
+  <dl class="account-info">
+    <dt>メールアドレス</dt>
+    <dd>{{ user.email }}
+      {% if user.email_verified %}<span class="badge badge-on">確認済み</span>
+      {% elif mail_mode != "off" %}<form method="post" action="/account/verify" class="inline"><button class="link small">確認メールを送る</button></form>{% endif %}</dd>
+    <dt>ユーザー名</dt>
+    <dd>{{ user.name }}</dd>
+  </dl>
+  <div class="actions-left">
+    {% for key, label in items.items() %}<a class="btn" href="/account/{{ key }}">{{ label }}の変更</a>{% endfor %}
+  </div>
 </section>
 <section class="card" id="templates">
   <h2>コードのひな形</h2>
   <p class="muted">問題を開いたときに、最初から入っているコードです。よく使うマクロなどを入れておけます。書きかけのコードがある問題では、そちらが出ます。</p>
-  <form method="post" action="/account/templates" class="form" id="template-form">
+  <form method="post" action="/account/templates" class="form" id="template-form" {{ 'data-unsaved' if unsaved }}>
     <label>言語
       <select data-template-language>
-        {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" data-label="{{ lang.label }}" data-monaco="{{ lang.monaco }}" data-syntax="{{ '1' if lang.syntax_check_cmd else '' }}" data-default="{{ lang.template }}">{{ lang.label }}{{ "（変更済み）" if lang.key in code_templates }}</option>{% endfor %}
+        {% for lang in LANGUAGES.values() %}<option value="{{ lang.key }}" data-monaco="{{ lang.monaco }}" data-syntax="{{ '1' if lang.syntax_check_cmd else '' }}" data-default="{{ lang.template }}">{{ lang.label }}</option>{% endfor %}
       </select>
     </label>
     {% for lang in LANGUAGES.values() %}
@@ -37,10 +36,10 @@
 {{ code_templates.get(lang.key, lang.template) }}</textarea>
     </div>
     {% endfor %}
-    <div class="actions-left">
-      <button class="btn" type="submit">ひな形を保存</button>
-      <button class="btn btn-ghost" type="button" data-reset-template>もとのひな形に戻す</button>
+    <div class="template-actions">
+      <button class="btn" type="submit" disabled>ひな形を保存</button>
       <span class="muted small" data-save-status aria-live="polite"></span>
+      <button class="link" type="button" data-reset-template hidden>最初の状態に戻す</button>
     </div>
   </form>
 </section>

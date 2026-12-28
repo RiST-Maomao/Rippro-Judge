@@ -12,7 +12,7 @@ from . import config
 from .db import engine
 from .judge.worker import worker
 from .migrate import run_migrations
-from .routes import admin, api, auth, public
+from .routes import admin, api, auth, public, recovery
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -37,6 +37,7 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 app.include_router(public.router)
+app.include_router(recovery.router)  # /account/verify を、auth の /account/{item} より先に調べる
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(api.router)

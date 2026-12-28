@@ -14,7 +14,7 @@ from starlette.datastructures import FormData
 
 from .. import config
 from ..assets import detect_image_type, sanitize_asset_name
-from ..auth import hash_password, is_admin, verify_admin_password
+from ..auth import is_admin, verify_admin_password
 from ..clarifications import all_clarifications, pick_problem, unanswered_counts
 from ..contest import count_problems, is_frozen, list_contests, list_problems, list_samples
 from ..db import get_db
@@ -26,11 +26,12 @@ from ..judge.scheduler import cpu_lock
 from ..judge.worker import case_args, natural_key, worker
 from ..models import (
     AC, DEFAULT_MEMORY_LIMIT_MB, DEFAULT_TIME_LIMIT_MS, PENDING_STATUSES, WJ,
-    Clarification, Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
+    Clarification, Contest, PasswordRequest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
 )
 from ..statement import STATEMENT_SECTIONS, split_sections
 from ..timeutil import parse_jst_input, utcnow
 from ..web import flash, redirect, render, templates
+from .auth import password_error, set_password
 
 router = APIRouter(prefix="/admin")
 
@@ -89,6 +90,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         request, db, "admin/contests.html", contests=contests,
         team_counts=team_counts, problem_counts=count_problems(db), unanswered=unanswered_counts(db),
         user_count=db.scalar(select(func.count()).select_from(User)),
+        request_count=db.scalar(select(func.count()).select_from(PasswordRequest)),
     )
 
 
@@ -1025,7 +1027,19 @@ def users(request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
     rows = db.scalars(select(User).order_by(User.id)).all()
-    return render(request, db, "admin/users.html", users=rows)
+    by_email = {u.email: u for u in rows}
+    requests = [(r, by_email.get(r.email)) for r in db.scalars(select(PasswordRequest).order_by(PasswordRequest.id))]
+    return render(request, db, "admin/users.html", users=rows, requests=requests)
+
+
+@router.post("/password-requests/{request_id}/delete")
+def delete_password_request(request_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    db.execute(delete(PasswordRequest).where(PasswordRequest.id == request_id))
+    db.commit()
+    flash(request, "リクエストを消しました。", "success")
+    return redirect("/admin/users")
 
 
 @router.post("/users/{user_id}/password")
@@ -1035,12 +1049,12 @@ def reset_password(user_id: int, request: Request, password: str = Form(""), db:
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(404)
-    if len(password) < 6:
-        flash(request, "パスワードは 6 文字以上にしてください。", "error")
+    if error := password_error(password, password):
+        flash(request, error, "error")
     else:
-        user.password_hash = hash_password(password)
+        set_password(db, user, password)
         db.commit()
-        flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。", "success")
+        flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。新しいパスワードを本人に伝えてください。", "success")
     return redirect("/admin/users")
 
 

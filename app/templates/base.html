@@ -16,7 +16,7 @@
     <nav class="nav">
       <a href="/">コンテスト一覧</a>
       <a href="/contests/{{ contest.id }}/problems">問題</a>
-      <a href="/contests/{{ contest.id }}/submit">コードテスト・提出</a>
+      <a href="/contests/{{ contest.id }}/submit{% if problem and problem.id %}?problem_id={{ problem.id }}{% endif %}" {{ 'data-code-test-tab' if team }}>コードテスト・提出</a>
       {% if team %}<a href="/contests/{{ contest.id }}/submissions">チームの提出</a>{% endif %}
       {% if can_view_all_submissions(contest) %}<a href="/contests/{{ contest.id }}/submissions/all">みんなの提出</a>{% endif %}
       <a href="/contests/{{ contest.id }}/standings">順位表</a>

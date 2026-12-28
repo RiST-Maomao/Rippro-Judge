@@ -128,3 +128,28 @@
     if (active && Date.now() - polledAt >= POLL_MS) poll();
   }, 1000);
 })();
+
+// メニューの「コードテスト・提出」は、問題文を見ながら使えるように、別のタブで開く
+(function () {
+  const NAME = "rippro-code-test-tab";
+  const link = document.querySelector("[data-code-test-tab]");
+  // 「コードテスト・提出」を開いているタブの中では、ふつうのリンクとして使う
+  if (!link || window.name === NAME || location.pathname === link.pathname) return;
+
+  link.addEventListener("click", (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    // 空の URL で開くと、すでに開いているタブは中身（標準入力や結果）を保ったまま手に入る
+    const tab = window.open("", NAME);
+    if (!tab) return; // ブラウザに止められたら、このページで開く
+    e.preventDefault();
+    const url = new URL(link.href);
+    const problemId = url.searchParams.get("problem_id");
+    const select = tab.location.pathname === url.pathname && tab.document.querySelector("#submit-form select[name=problem_id]");
+    if (!select) tab.location.href = url;
+    else if (problemId && select.value !== problemId) { // 開いてあるタブの問題を、今見ている問題に合わせる
+      select.value = problemId;
+      select.dispatchEvent(new Event("change"));
+    }
+    tab.focus();
+  });
+})();

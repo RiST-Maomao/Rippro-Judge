@@ -38,6 +38,13 @@ if not SECRET_KEY:
 # 空のままだと管理画面にログインできない（無効）。
 ADMIN_PASSWORD = _env("ADMIN_PASSWORD")
 
+# --- メール（パスワードの再設定・メールアドレスの確認） ---
+# Brevo（https://www.brevo.com/）の API キーと、Brevo に登録した送信元のアドレス。両方あるときだけメールを送る。
+BREVO_API_KEY = _env("BREVO_API_KEY")
+MAIL_FROM = _env("MAIL_FROM")
+# メールに書くリンクの先頭。Render では自動で設定される（アクセスしてきた人が送る Host ヘッダーは信用しない）。
+SITE_URL = (_env("SITE_URL") or _env("RENDER_EXTERNAL_URL") or "http://localhost:8000").rstrip("/")
+
 # HTTPS で配信する本番環境では 1 にする（Cookie に Secure 属性を付ける）。
 SESSION_HTTPS_ONLY = _env("SESSION_HTTPS_ONLY", "0") == "1"
 

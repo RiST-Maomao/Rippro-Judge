@@ -37,10 +37,14 @@
   //   onChange: 内容が変わるたびに呼ぶ関数
   window.createCodeEditor = function ({ textarea, status, language, onChange = () => {} }) {
     let editor = null;
-    const get = () => (editor ? editor.getValue() : textarea.value);
+    const get = () => (editor ? editor.getValue({ lineEnding: "\n", preserveBOM: false }) : textarea.value);
+    // 中身を入れ替える（Ctrl+Z で元に戻せる）
     function set(text) {
-      if (editor) editor.setValue(text);
-      else { textarea.value = text; onChange(); }
+      if (editor) {
+        editor.pushUndoStop();
+        editor.executeEdits("set", [{ range: editor.getModel().getFullModelRange(), text }]);
+        editor.pushUndoStop();
+      } else { textarea.value = text; onChange(); }
     }
     textarea.addEventListener("input", onChange);
     textarea.form.addEventListener("submit", () => { textarea.value = get(); });
@@ -139,14 +143,14 @@
     return {
       get,
       set,
-      // 別のコードに切り替える（言語が変わっていてもよい）
+      // 別のコードに切り替える（言語が変わっていてもよい。Ctrl+Z で前のコードには戻らない）
       show(text) {
         seq++; // 切り替える前のコードのチェック結果は使わない
         if (editor) {
           monaco.editor.setModelLanguage(editor.getModel(), language().dataset.monaco || "plaintext");
           monaco.editor.setModelMarkers(editor.getModel(), "gcc", []);
-        }
-        set(text);
+          editor.setValue(text);
+        } else set(text);
         status.textContent = "";
         scheduleCheck(0);
       },

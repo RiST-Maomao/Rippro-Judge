@@ -85,10 +85,24 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # 言語 → 自分で決めたコードのひな形。変えていない言語は入れない。大きくなりうるので、使うときだけ読み込む
     code_templates: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, deferred=True)
+    # 確認メールや再設定メールのリンクを開いて、このアドレスにメールが届くと分かっているか
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
     memberships: Mapped[list[TeamMember]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
+
+
+class PasswordRequest(Base):
+    """再設定メールが届かない人から管理者への、パスワードの再設定のリクエスト。対応したら消す。"""
+
+    __tablename__ = "password_request"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 打ち間違えていても管理者が気づけるよう、登録の無いアドレスでも受け付ける
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Team(Base):

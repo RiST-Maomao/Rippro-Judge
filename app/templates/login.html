@@ -4,13 +4,13 @@
 <section class="card narrow">
   <h1>ログイン</h1>
   <form method="post" action="/login" class="form">
-    <label>メールアドレス<input type="email" name="email" value="{{ email }}" required autofocus></label>
-    <label>パスワード<input type="password" name="password" required></label>
+    <label>メールアドレス<input type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus></label>
+    <label>パスワード<input type="password" name="password" autocomplete="current-password" required></label>
+    <p class="small forgot"><a href="/password/forgot">パスワードを忘れた場合</a></p>
     <button class="btn" type="submit">ログイン</button>
   </form>
   <p class="muted small">
-    アカウントが無ければ <a href="/register">アカウント作成</a><br>
-    パスワードを忘れた場合は運営に連絡してください。
+    アカウントが無ければ <a href="/register">アカウント作成</a>
   </p>
 </section>
 {% endblock %}

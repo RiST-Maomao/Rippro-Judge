@@ -7,6 +7,9 @@
   <a href="/admin">コンテスト</a>
   <a href="/admin/users">アカウント（{{ user_count }}）</a>
 </nav>
+{% if request_count %}
+<p class="flash flash-warn">パスワードの再設定のリクエストが {{ request_count }} 件あります。<a href="/admin/users">確認する</a></p>
+{% endif %}
 
 <section class="card">
   <h2>コンテスト</h2>

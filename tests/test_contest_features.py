@@ -1,18 +1,22 @@
 """お知らせ・質問、順位表の凍結、解説、練習提出、問題のコピー、人数上限、アカウント設定のテスト。"""
 import html
+import io
+import json
 import re
+import urllib.error
 from datetime import timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
-from app import config
+from app import auth, config, mail
 from app.contest import freeze_time, is_frozen
 from app.db import SessionLocal
 from app.judge.languages import LANGUAGES
 from app.judge.worker import claim_next
 from app.main import app
-from app.models import AC, IE, WA, WJ, Clarification, Contest, Problem, ProblemAsset, Submission, Team, Testcase, User
+from app.models import AC, IE, WA, WJ, Clarification, Contest, PasswordRequest, Problem, ProblemAsset, Submission, Team, Testcase, User
 from app.timeutil import to_epoch_ms, to_input_value, utcnow
 from test_app import PNG_1PX, admin, case, create_team, new_contest, new_problem, submit, user_client  # noqa: F401
 
@@ -411,20 +415,182 @@ def test_team_size_limit(admin):
     assert "参加しました" in c.post(f"/contests/{cid}/team/join", data={"join_code": code}).text
 
 
-def test_account_settings():
-    c = user_client("account@example.com", "変更前")
-    assert TestClient(app).get("/account", follow_redirects=False).headers["location"] == "/login"
-    assert 'value="変更後"' in c.post("/account/name", data={"name": " 変更後 "}).text
-    assert "文字で入力してください" in c.post("/account/name", data={"name": " "}).text
+def _login(email, password) -> int:
+    return TestClient(app).post("/login", data={"email": email, "password": password}).status_code
 
-    new = {"current": "pass1234", "password": "new-pass", "confirm": "new-pass"}
-    for wrong, message in [({"current": "bad"}, "現在のパスワードが違います"), ({"confirm": "typo-pass"}, "一致しません"),
-                           ({"password": "abc", "confirm": "abc"}, "6 文字以上")]:
-        assert message in c.post("/account/password", data=new | wrong).text
-    login = lambda pw: TestClient(app).post("/login", data={"email": "account@example.com", "password": pw}).status_code  # noqa: E731
-    assert login("pass1234") == 200  # 失敗したときは変わっていない
-    assert "パスワードを変更しました" in c.post("/account/password", data=new).text
-    assert (login("pass1234"), login("new-pass")) == (400, 200)
+
+def test_account_settings():
+    user_client("taken@example.com", "先に登録した人")
+    c = user_client("account@example.com", "変更前")
+    for path in ("/account", "/account/email", "/account/name", "/account/password"):
+        assert TestClient(app).get(path, follow_redirects=False).headers["location"] == "/login"
+    assert c.get("/account/other").status_code == 404
+    page = c.get("/account").text
+    assert [f"{label}の変更</a>" in page for label in ("メールアドレス", "ユーザー名", "パスワード")] == [True] * 3
+
+    # どれを変えるときも、今のパスワードが要る
+    changes = {"email": {"email": " Changed@Example.com "}, "name": {"name": " 変更後 "},
+               "password": {"password": "new-pass", "confirm": "new-pass"}}
+    for item, values in changes.items():
+        assert "パスワードを忘れた場合" in c.get(f"/account/{item}").text
+        for current in ({}, {"current": "bad"}):
+            r = c.post(f"/account/{item}", data=values | current)
+            assert r.status_code == 400 and "現在のパスワードが違います" in r.text
+    for item, wrong, message in [
+        ("email", {"email": "taken@example.com"}, "既に登録されています"), ("email", {"email": "x"}, "形式が正しくありません"),
+        ("name", {"name": " "}, "文字で入力してください"), ("password", {"password": "abc", "confirm": "abc"}, "6 文字以上"),
+        ("password", {"password": "new-pass", "confirm": "typo-pass"}, "一致しません"),
+    ]:
+        assert message in c.post(f"/account/{item}", data={"current": "pass1234"} | wrong).text
+    assert _login("account@example.com", "pass1234") == 200  # 失敗したときは変わっていない
+
+    for item, values in changes.items():
+        assert "を変更しました" in c.post(f"/account/{item}", data=values | {"current": "pass1234"}).text
+    page = c.get("/account").text
+    assert "changed@example.com" in page and "変更後" in page
+    assert [_login("account@example.com", "new-pass"), _login("changed@example.com", "pass1234")] == [400, 400]
+    assert _login("changed@example.com", "new-pass") == 200
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """送ったメール（宛先, 件名, 本文）。実際には送らない。"""
+    sent = []
+    monkeypatch.setattr(mail, "_send", lambda *args: sent.append(args))
+    monkeypatch.setattr(mail, "_recent", {})
+    return sent
+
+
+def _link(message) -> str:
+    """メールの本文のリンク（サイトの中のパス）。"""
+    return re.search(rf"^{re.escape(config.SITE_URL)}(/\S+)$", message[2], re.M)[1]
+
+
+def test_confirmation_mail(outbox, monkeypatch):
+    # 確認メールは任意。送らなくても、リンクを開かなくても使える
+    user_client("no-mail@example.com", "送らない人")
+    assert outbox == []
+    c = TestClient(app)
+    r = c.post("/register", data={"email": "mail@example.com", "name": "送る人", "password": "pass1234", "confirm_email": "1"})
+    assert "確認メールを送りました" in r.text and [m[0] for m in outbox] == ["mail@example.com"]
+    assert "確認済み" not in c.get("/account").text
+    assert "続けて何度も送ることはできません" in c.post("/account/verify").text and len(outbox) == 1
+
+    # メールアドレスを変えると、前のアドレスに送ったリンクは使えない
+    old_link = _link(outbox[0])
+    c.post("/account/email", data={"current": "pass1234", "email": "mail2@example.com"})
+    assert outbox[1][0] == "mail2@example.com"
+    assert "この確認リンクは使えません" in c.get(old_link).text and "確認済み" not in c.get("/account").text
+    assert "この確認リンクは使えません" in c.get("/email/verify?token=broken").text
+    assert "を確認しました" in TestClient(app).get(_link(outbox[1])).text  # ログインしていないブラウザで開いてもよい
+    assert "確認済み" in c.get("/account").text
+
+    monkeypatch.setattr(config, "ON_RENDER", True)  # 本番でメールの設定が無いとき
+    assert "確認メール" not in TestClient(app).get("/register").text
+
+
+def test_password_reset(outbox, monkeypatch):
+    user_client("forgot@example.com", "忘れた人")
+    c = TestClient(app)
+    assert 'href="/password/forgot"' in c.get("/login").text
+    assert "形式が正しくありません" in c.post("/password/forgot", data={"email": "x"}).text
+
+    # 登録の無いアドレスには送らないが、画面では区別が付かない
+    pages = [TestClient(app).post("/password/forgot", data={"email": e}).text.replace(e, "") for e in ("nobody@example.com", "forgot@example.com")]
+    assert pages[0] == pages[1] and [m[0] for m in outbox] == ["forgot@example.com"]
+    c.post("/password/forgot", data={"email": "Forgot@example.com"})
+    assert len(outbox) == 1  # 続けては送らない
+
+    link = _link(outbox[0])
+    token = link.split("token=")[1]
+    assert "forgot@example.com" in c.get(link).text and c.get(link).headers["Referrer-Policy"] == "no-referrer"
+    data = {"token": token, "password": "reset-pass", "confirm": "reset-pass"}
+    assert "一致しません" in c.post("/password/reset", data=data | {"confirm": "typo-pass"}).text
+    assert "このリンクは使えません" in c.post("/password/reset", data=data | {"token": token[:-1]}).text
+    assert _login("forgot@example.com", "pass1234") == 200
+    assert "パスワードを再設定しました" in c.post("/password/reset", data=data).text
+    assert (_login("forgot@example.com", "pass1234"), _login("forgot@example.com", "reset-pass")) == (400, 200)
+    assert "このリンクは使えません" in c.post("/password/reset", data=data | {"password": "again-pass", "confirm": "again-pass"}).text  # 1 回だけ
+    assert _login("forgot@example.com", "reset-pass") == 200
+
+    # ログインしたまま忘れた人は、再設定するとアカウント設定に戻る
+    c.post("/login", data={"email": "forgot@example.com", "password": "reset-pass"})
+    with SessionLocal() as db:
+        logged_in = auth.reset_token(db.scalars(select(User).where(User.email == "forgot@example.com")).one())
+    r = c.post("/password/reset", data={"token": logged_in, "password": "third-pass", "confirm": "third-pass"})
+    assert r.url.path == "/account" and _login("forgot@example.com", "third-pass") == 200
+
+    # 期限が切れたリンクは使えない。確認メールのトークンを再設定には使えない
+    with SessionLocal() as db:
+        user = db.scalars(select(User).where(User.email == "forgot@example.com")).one()
+        fresh, other_kind = auth.reset_token(user), auth.email_token(user)
+        assert user.email_verified  # 届いたリンクを開いたので、確認済みになる
+    assert "このリンクは使えません" in c.get(f"/password/reset?token={other_kind}").text
+    assert "新しいパスワード（確認）" in c.get(f"/password/reset?token={fresh}").text
+    monkeypatch.setattr(auth, "RESET_TOKEN_MINUTES", -1)
+    assert "このリンクは使えません" in c.get(f"/password/reset?token={fresh}").text
+
+
+def test_password_request(admin, outbox, monkeypatch):
+    user_client("undelivered@example.com", "届かない人")
+    c = TestClient(app)
+    ask = lambda **kw: c.post("/password/request", data={  # noqa: E731
+        "email": "undelivered@example.com", "message": "1 回生の <b>立命</b>", "checked_spam": "1", "checked_resend": "1"} | kw)
+    assert "先に、再送信と迷惑メールフォルダの確認" in ask(checked_spam="").text
+    assert "先に、再送信と迷惑メールフォルダの確認" in ask(checked_resend="").text
+    assert "名前と連絡先を" in ask(message=" ").text
+    assert "リクエスト" not in admin.get("/admin").text
+
+    assert "リクエストを送りました" in ask().text
+    ask(message="連絡先を直しました")  # 送り直すと入れ替わる
+    ask(email="typo@example.com")
+    assert "リクエストが 2 件" in admin.get("/admin").text
+    page = admin.get("/admin/users").text
+    assert "連絡先を直しました" in page and "1 回生の &lt;b&gt;立命&lt;/b&gt;" in page and "登録なし" in page
+    assert TestClient(app).get("/admin/users", follow_redirects=False).headers["location"] == "/admin/login"
+
+    # パスワードを変えると、そのリクエストは消える
+    with SessionLocal() as db:
+        uid = db.scalars(select(User.id).where(User.email == "undelivered@example.com")).one()
+        typo = db.scalars(select(PasswordRequest.id).where(PasswordRequest.email == "typo@example.com")).one()
+    assert "6 文字以上" in admin.post(f"/admin/users/{uid}/password", data={"password": "abc"}).text
+    admin.post(f"/admin/users/{uid}/password", data={"password": "by-admin"})
+    assert _login("undelivered@example.com", "by-admin") == 200
+    TestClient(app).post(f"/admin/password-requests/{typo}/delete")  # 管理者でなければ消せない
+    assert "リクエストが 1 件" in admin.get("/admin").text
+    admin.post(f"/admin/password-requests/{typo}/delete")
+    assert "リクエスト" not in admin.get("/admin").text
+
+    # 本番でメールの設定が無いときは、最初から管理者へのリクエストに案内する
+    monkeypatch.setattr(config, "ON_RENDER", True)
+    r = c.get("/password/forgot")
+    assert r.url.path == "/password/help" and "メールを送れません" in r.text and "checked_spam" not in r.text
+    assert "リクエストを送りました" in ask(checked_spam="", checked_resend="").text
+    assert outbox == []
+
+
+def test_send_mail(monkeypatch, caplog):
+    """設定があれば Brevo の API で送り、失敗してもサイトは止めない。"""
+    requests = []
+
+    def urlopen(request, timeout):
+        requests.append(request)
+        if len(requests) > 1:
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(b"bad key"))
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(mail.urllib.request, "urlopen", urlopen)
+    mail._send("to@example.com", "件名", "本文")
+    assert requests == [] and "本文" in caplog.text  # 設定が無ければログに出すだけ
+    monkeypatch.setattr(config, "BREVO_API_KEY", "test-key")
+    monkeypatch.setattr(config, "MAIL_FROM", "from@example.com")
+    mail._send("to@example.com", "件名", "本文")
+    body = json.loads(requests[0].data)
+    assert (body["to"], body["sender"]["email"], body["subject"], body["textContent"]) == (
+        [{"email": "to@example.com"}], "from@example.com", "件名", "本文")
+    assert requests[0].get_header("Api-key") == "test-key"
+    mail._send("to@example.com", "件名", "本文")
+    assert "401" in caplog.text and "bad key" in caplog.text
 
 
 def _editor_template(page: str, lang="cpp") -> str:
@@ -447,7 +613,7 @@ def test_code_templates(admin):
     assert [_editor_template(c.get(url).text) for url in pages] == [default] * 2
     # ブラウザは改行を CRLF で送る。変えていない言語は、もとのひな形のままにする
     page = save(cpp=macro.replace("\n", "\r\n"), python=python.replace("\n", "\r\n"), unknown="x").text
-    assert "ひな形を保存しました" in page and page.count("（変更済み）") == 1
+    assert "ひな形を保存しました" in page and "data-unsaved" not in page
     assert re.search(r'<option value="cpp"[^>]* data-syntax="1"', page) and "code_editor.js" in page  # 設定の画面でも構文チェックが動く
     assert ">\n" + html.escape(macro).replace("&#x27;", "&#39;").replace("&quot;", "&#34;") + "</textarea>" in page  # 先頭の改行も残る
     assert [_editor_template(c.get(url).text) for url in pages] == [macro] * 2
@@ -458,13 +624,15 @@ def test_code_templates(admin):
 
     # 大きすぎるときは保存せず、入力した内容は画面に残す
     r = save(cpp="// 長い\n" + "x" * config.MAX_SOURCE_BYTES, python="print(1)")
-    assert r.status_code == 400 and "ひな形が大きすぎます" in r.text and "// 長い" in r.text and "print(1)</textarea>" in r.text
+    assert r.status_code == 400 and "ひな形が大きすぎます" in r.text and "data-unsaved" in r.text and "// 長い" in r.text and "print(1)</textarea>" in r.text
     assert _editor_template(c.get(pages[0]).text) == macro
 
     save(cpp="")  # 何も書かれていない状態から始めることもできる
     assert _editor_template(c.get(pages[0]).text) == ""
-    assert "（変更済み）" not in save(cpp=default).text  # もとのひな形に戻す
+    save(cpp=default)  # 最初の状態に戻す
     assert _editor_template(c.get(pages[0]).text) == default
+    with SessionLocal() as db:
+        assert db.scalars(select(User).where(User.email == "template-a@example.com")).one().code_templates == {}
     assert TestClient(app).post("/account/templates", follow_redirects=False).headers["location"] == "/login"
 
 
