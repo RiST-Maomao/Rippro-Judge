@@ -23,7 +23,7 @@
 
 {% if announcements %}
 <section class="card" data-math>
-  <div class="card-head"><h2>お知らせ</h2><a class="small" href="/contests/{{ contest.id }}/clarifications">すべてのお知らせ・質問</a></div>
+  <div class="card-head"><h2>お知らせ</h2><a class="small" href="{{ '/admin' if is_admin }}/contests/{{ contest.id }}/clarifications">すべてのお知らせ・質問</a></div>
   {% for c in announcements %}{{ clarification(c, show_problem=phase in ("running", "ended") or is_admin) }}{% endfor %}
 </section>
 {% endif %}

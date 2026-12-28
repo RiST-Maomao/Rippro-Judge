@@ -87,8 +87,23 @@ def test_questions_are_visible_only_to_the_right_people(admin):
         assert "N は 0 も &lt;b&gt;ありえますか" in page and "回答を待っています" in page
     assert "ありえますか" not in rival.get(url).text and "ありえますか" not in guest.get(url).text
     assert "質問チーム" in admin.get(admin_url).text
-    assert admin.get(status_url).json()["unanswered"] == 2
     assert "未回答の質問 2 件" in admin.get("/admin").text
+    assert admin.get(status_url).json()["unanswered"] == 2
+    # コンテストの中のメニューは参加者と同じで、「お知らせ・質問」から質問に回答できる
+    def nav(client):
+        menu = client.get(f"/contests/{cid}/problems").text.split("<nav")[1].split("</nav>")[0]
+        return re.findall(r"<a [^>]*>([^<]+?) *<", menu)
+
+    assert nav(admin) == [name for name in nav(asker) if name != "チームの提出"] and "お知らせ・質問" in nav(admin)
+    assert f'href="/admin/contests/{cid}/clarifications"' in admin.get(f"/contests/{cid}/problems").text
+    # 外のメニューの「リクエスト・質問」には、全コンテストの分がまとまって出る
+    waiting = admin.get("/admin/inbox/count").json()["count"]
+    inbox = admin.get("/admin/inbox").text
+    assert waiting >= 2 and f"data-inbox-badge >{waiting}</span>" in inbox
+    assert "質問のコンテスト の質問（2）" in inbox and "N は 0 も &lt;b&gt;ありえますか" in inbox and "Asker" in inbox
+    assert "data-inbox-badge" not in asker.get(url).text
+    assert asker.get("/admin/inbox/count").status_code == 403
+    assert asker.get("/admin/inbox", follow_redirects=False).headers["location"] == "/admin/login"
 
     # チームにだけ回答すると、ほかのチームには届かない
     answer = {"answer": "いいえ、1 以上です。"}
@@ -100,12 +115,14 @@ def test_questions_are_visible_only_to_the_right_people(admin):
     }
 
     # 全員に公開すると見えるようになるが、どのチームの質問かは分からない
-    admin.post(f"/admin/clarifications/{first.id}/answer", data=answer | {"is_public": "on"})
+    r = admin.post(f"/admin/clarifications/{first.id}/answer", data=answer | {"is_public": "on", "inbox": "1"})
+    assert r.url.path == "/admin/inbox" and "N は 0 も" not in r.text and "二つ目の質問" in r.text
     for client in (rival, guest):
         page = client.get(url).text
         assert "1 以上です" in page and "質問チーム" not in page and "Asker" not in page
         assert "二つ目の質問" not in page
     assert admin.get(status_url).json()["unanswered"] == 1
+    assert admin.get("/admin/inbox/count").json()["count"] == waiting - 1
 
     # 参加者は回答・お知らせ・削除ができない
     for path in (f"/admin/clarifications/{second.id}/answer", f"/admin/contests/{cid}/announcements",
@@ -535,37 +552,38 @@ def test_password_request(admin, outbox, monkeypatch):
     user_client("undelivered@example.com", "届かない人")
     c = TestClient(app)
     ask = lambda **kw: c.post("/password/request", data={  # noqa: E731
-        "email": "undelivered@example.com", "message": "1 回生の <b>立命</b>", "checked_spam": "1", "checked_resend": "1"} | kw)
-    assert "先に、再送信と迷惑メールフォルダの確認" in ask(checked_spam="").text
-    assert "先に、再送信と迷惑メールフォルダの確認" in ask(checked_resend="").text
-    assert "名前と連絡先を" in ask(message=" ").text
-    assert "リクエスト" not in admin.get("/admin").text
+        "email": "undelivered@example.com", "message": "1 回生の <b>立命</b>"} | kw)
+    waiting = lambda: admin.get("/admin/inbox/count").json()["count"]  # noqa: E731
+    before = waiting()  # ほかのテストの質問が残っていることがある
+    assert "使える連絡先を" in ask(message=" ").text
+    assert waiting() == before
 
     assert "リクエストを送りました" in ask().text
     ask(message="連絡先を直しました")  # 送り直すと入れ替わる
     ask(email="typo@example.com")
-    assert "リクエストが 2 件" in admin.get("/admin").text
-    page = admin.get("/admin/users").text
+    assert waiting() == before + 2
+    page = admin.get("/admin/inbox").text
     assert "連絡先を直しました" in page and "1 回生の &lt;b&gt;立命&lt;/b&gt;" in page and "登録なし" in page
-    assert TestClient(app).get("/admin/users", follow_redirects=False).headers["location"] == "/admin/login"
+    assert TestClient(app).get("/admin/inbox", follow_redirects=False).headers["location"] == "/admin/login"
 
     # パスワードを変えると、そのリクエストは消える
     with SessionLocal() as db:
         uid = db.scalars(select(User.id).where(User.email == "undelivered@example.com")).one()
         typo = db.scalars(select(PasswordRequest.id).where(PasswordRequest.email == "typo@example.com")).one()
     assert "6 文字以上" in admin.post(f"/admin/users/{uid}/password", data={"password": "abc"}).text
-    admin.post(f"/admin/users/{uid}/password", data={"password": "by-admin"})
+    r = admin.post(f"/admin/users/{uid}/password", data={"password": "by-admin", "inbox": "1"})
+    assert r.url.path == "/admin/inbox" and "連絡先を直しました" not in r.text
     assert _login("undelivered@example.com", "by-admin") == 200
     TestClient(app).post(f"/admin/password-requests/{typo}/delete")  # 管理者でなければ消せない
-    assert "リクエストが 1 件" in admin.get("/admin").text
+    assert waiting() == before + 1
     admin.post(f"/admin/password-requests/{typo}/delete")
-    assert "リクエスト" not in admin.get("/admin").text
+    assert waiting() == before
 
     # 本番でメールの設定が無いときは、最初から管理者へのリクエストに案内する
     monkeypatch.setattr(config, "ON_RENDER", True)
     r = c.get("/password/forgot")
-    assert r.url.path == "/password/help" and "メールを送れません" in r.text and "checked_spam" not in r.text
-    assert "リクエストを送りました" in ask(checked_spam="", checked_resend="").text
+    assert r.url.path == "/password/help" and "メールを送れません" in r.text
+    assert "リクエストを送りました" in ask().text
     assert outbox == []
 
 

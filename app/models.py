@@ -298,6 +298,7 @@ class Clarification(Base):
     # お知らせを出した時刻、または質問に回答した時刻（未回答なら None）。未読の判定に使う
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    contest: Mapped[Contest] = relationship()
     problem: Mapped[Problem | None] = relationship()
     team: Mapped[Team | None] = relationship()
     user: Mapped[User | None] = relationship()

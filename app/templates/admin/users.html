@@ -1,40 +1,8 @@
 {% extends "base.html" %}
 {% block title %}アカウント管理{% endblock %}
 {% block content %}
-<p><a href="/admin">← 管理に戻る</a></p>
+<p><a href="/admin">← コンテスト管理に戻る</a></p>
 
-{% if requests %}
-<section class="card">
-  <h2>パスワードの再設定のリクエスト（{{ requests|length }}）</h2>
-  <p class="muted">再設定のメールが届かない人からのリクエストです。<strong>他人になりすましていることもあるので、本人かどうかを確かめてから</strong>変更し、新しいパスワードを本人に伝えてください。変更すると、リクエストは一覧から消えます。</p>
-  <div class="scroll-x">
-  <table class="table">
-    <thead><tr><th>日時</th><th>メールアドレス</th><th>ユーザー名</th><th>本人からの連絡</th><th>新しいパスワード</th><th></th></tr></thead>
-    <tbody>
-    {% for r, u in requests %}
-      <tr>
-        <td>{{ r.created_at|jst("%m-%d %H:%M") }}</td>
-        <td>{{ r.email }}</td>
-        <td>{% if u %}{{ u.name }}{% else %}<span class="danger">登録なし</span>{% endif %}</td>
-        <td class="pre-line">{{ r.message }}</td>
-        <td>{% if u %}
-          <form method="post" action="/admin/users/{{ u.id }}/password" class="inline-form">
-            <input type="text" name="password" minlength="6" placeholder="新しいパスワード" autocomplete="off" required>
-            <button class="btn btn-small">変更</button>
-          </form>
-        {% else %}<span class="muted small">アドレスの打ち間違いかもしれません</span>{% endif %}</td>
-        <td>
-          <form method="post" action="/admin/password-requests/{{ r.id }}/delete" class="inline" onsubmit="return confirm('このリクエストを、パスワードを変えずに消しますか？')">
-            <button class="link danger">消す</button>
-          </form>
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</section>
-{% endif %}
 <h1>アカウント（{{ users|length }}）</h1>
 <p class="muted small">アカウントは全てのコンテストで共通です。チームからの除外は各コンテストの「チーム」から行えます。</p>
 {% if users %}

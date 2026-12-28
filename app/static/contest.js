@@ -56,31 +56,13 @@
     badgeEl.hidden = n === 0;
   }
 
-  function showToast(message) {
-    document.querySelector(".toast")?.remove();
-    const toast = document.createElement("div");
-    toast.className = "toast";
-    toast.setAttribute("role", "status");
-    const link = document.createElement("a");
-    link.href = noticesUrl;
-    link.textContent = "確認する";
-    const close = document.createElement("button");
-    close.type = "button";
-    close.className = "link";
-    close.textContent = "閉じる";
-    close.addEventListener("click", () => {
-      sessionStorage.setItem(DISMISSED_KEY, String(latest()));
-      toast.remove();
-    });
-    toast.append(message, link, close);
-    document.body.appendChild(toast);
-  }
-
   // 参加者: まだ読んでも閉じてもいないお知らせ・回答があれば知らせる（終了後はバッジだけ）
   function notifyUnread() {
     if (status.unanswered !== null || !(status.phase in TIMER_LABELS)) return;
     const known = Math.max(seen(), Number(sessionStorage.getItem(DISMISSED_KEY) || 0));
-    if (latest() > known) showToast("新しいお知らせ・回答があります。");
+    if (latest() > known) {
+      showToast("新しいお知らせ・回答があります。", noticesUrl, () => sessionStorage.setItem(DISMISSED_KEY, String(latest())));
+    }
   }
 
   // ---------- 開いている間の更新 ----------
@@ -103,7 +85,7 @@
     renderTime();
     renderBadge();
     notifyUnread();
-    if (status.unanswered > previous.unanswered) showToast("新しい質問が届きました。");
+    if (status.unanswered > previous.unanswered) showToast("新しい質問が届きました。", noticesUrl);
   }
 
   // お知らせのページを開いたら、そこに載っているものは読んだことにする

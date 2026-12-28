@@ -22,13 +22,15 @@
       <a href="/contests/{{ contest.id }}/standings">順位表</a>
       {% set notices_url = ("/admin" if is_admin else "") ~ "/contests/%d/clarifications"|format(contest.id) %}
       <a href="{{ notices_url }}">お知らせ・質問 <span class="count-badge" data-notice-badge hidden></span></a>
-      {% if is_admin %}<a class="nav-admin" href="/admin/contests/{{ contest.id }}">管理</a>{% endif %}
     </nav>
     {% else %}
     <a class="brand" href="/">RiPPro Judge</a>
     <nav class="nav">
       <a href="/">コンテスト一覧</a>
-      {% if is_admin %}<a class="nav-admin" href="/admin">管理</a>{% endif %}
+      {% if is_admin %}
+      <a class="nav-admin" href="/admin">コンテスト管理</a>
+      <a class="nav-admin" href="/admin/inbox">リクエスト・質問 <span class="count-badge" data-inbox-badge {{ "hidden" if not inbox_count }}>{{ inbox_count }}</span></a>
+      {% endif %}
     </nav>
     {% endif %}
     {% if contest %}{% block timer %}
@@ -63,6 +65,8 @@
     <form method="post" action="/admin/logout" class="inline"><button class="link">管理者ログアウト</button></form>
   {% endif %}
 </footer>
+{% if contest or is_admin %}<script src="{{ static_url("toast.js") }}"></script>{% endif %}
+{% if is_admin and not contest %}<script src="{{ static_url("inbox.js") }}"></script>{% endif %}
 {% if contest %}
 <script type="application/json" id="contest-status" data-contest-id="{{ contest.id }}" data-url="/api/contests/{{ contest.id }}/status" data-notices-url="{{ notices_url }}">{{ contest_status|tojson }}</script>
 <script src="{{ static_url("contest.js") }}"></script>

@@ -9,7 +9,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from .auth import current_user, is_admin
-from .clarifications import published_times, unanswered_counts
+from .clarifications import inbox_count, published_times, unanswered_counts
 from .contest import BEFORE, PHASE_LABELS, RUNNING, can_view_all_submissions, contest_phase, is_practice, team_of
 from .judge.checker import JUDGE_MODES
 from .judge.languages import LANGUAGES
@@ -125,6 +125,7 @@ def render(request: Request, db: Session, template: str, status_code: int = 200,
         "user": user,
         "team": team,
         "is_admin": admin,
+        "inbox_count": inbox_count(db) if admin and contest is None else 0,  # コンテストの外のメニューにだけ出す
         "flashes": request.session.pop("flash", []),
         "now": utcnow(),
     }

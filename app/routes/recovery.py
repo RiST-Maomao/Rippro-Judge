@@ -136,18 +136,15 @@ def help_form(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/password/request")
 def send_request(
-    request: Request, email: str = Form(""), message: str = Form(""),
-    checked_spam: str = Form(""), checked_resend: str = Form(""), db: Session = Depends(get_db),
+    request: Request, email: str = Form(""), message: str = Form(""), db: Session = Depends(get_db),
 ):
     email, message = email.strip().lower(), message.strip()
     existing = db.scalars(select(PasswordRequest).where(PasswordRequest.email == email)).first()
     error = email_format_error(email)
     if error is None:
         request.session["reset_email"] = email
-        if mail.mode() != "off" and not (checked_spam and checked_resend):
-            error = "先に、再送信と迷惑メールフォルダの確認をしてください。"
-        elif not message or len(message) > MESSAGE_MAX:
-            error = f"名前と連絡先を、{MESSAGE_MAX} 文字以内で入力してください。"
+        if not message or len(message) > MESSAGE_MAX:
+            error = f"使える連絡先を、{MESSAGE_MAX} 文字以内で入力してください。"
         elif existing is None and db.scalar(select(func.count()).select_from(PasswordRequest)) >= MAX_REQUESTS:
             error = "リクエストが多すぎて受け付けられません。管理者に直接連絡してください。"
     if error:

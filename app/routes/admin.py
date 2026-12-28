@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 import threading
 from collections import Counter
@@ -15,7 +16,7 @@ from starlette.datastructures import FormData
 from .. import config
 from ..assets import detect_image_type, sanitize_asset_name
 from ..auth import is_admin, verify_admin_password
-from ..clarifications import all_clarifications, pick_problem, unanswered_counts
+from ..clarifications import all_clarifications, inbox_count, pick_problem, unanswered_counts, unanswered_questions
 from ..contest import count_problems, is_frozen, list_contests, list_problems, list_samples
 from ..db import get_db
 from ..export import problem_json, testcases_zip
@@ -90,7 +91,6 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         request, db, "admin/contests.html", contests=contests,
         team_counts=team_counts, problem_counts=count_problems(db), unanswered=unanswered_counts(db),
         user_count=db.scalar(select(func.count()).select_from(User)),
-        request_count=db.scalar(select(func.count()).select_from(PasswordRequest)),
     )
 
 
@@ -278,12 +278,12 @@ def _get_clarification(db: Session, clarification_id: int) -> Clarification:
 @router.post("/clarifications/{clarification_id}/answer")
 def answer_question(
     clarification_id: int, request: Request, answer: str = Form(""), is_public: str | None = Form(None),
-    db: Session = Depends(get_db),
+    inbox: str = Form(""), db: Session = Depends(get_db),
 ):
     if r := _guard(request):
         return r
     item = _get_clarification(db, clarification_id)
-    back = redirect(f"/admin/contests/{item.contest_id}/clarifications")
+    back = redirect("/admin/inbox" if inbox else f"/admin/contests/{item.contest_id}/clarifications")
     answer = answer.replace("\r\n", "\n").strip()
     if item.team_id is None or not answer:
         flash(request, "回答を入力してください。", "error")
@@ -1027,9 +1027,32 @@ def users(request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
     rows = db.scalars(select(User).order_by(User.id)).all()
-    by_email = {u.email: u for u in rows}
-    requests = [(r, by_email.get(r.email)) for r in db.scalars(select(PasswordRequest).order_by(PasswordRequest.id))]
-    return render(request, db, "admin/users.html", users=rows, requests=requests)
+    return render(request, db, "admin/users.html", users=rows)
+
+
+# ---------- リクエスト・質問 ----------
+
+@router.get("/inbox")
+def inbox(request: Request, db: Session = Depends(get_db)):
+    """まだ対応していない、パスワードの再設定のリクエストと、全コンテストの質問。"""
+    if r := _guard(request):
+        return r
+    questions = itertools.groupby(unanswered_questions(db), key=lambda c: c.contest)
+    return render(
+        request, db, "admin/inbox.html",
+        requests=db.execute(
+            select(PasswordRequest, User).outerjoin(User, User.email == PasswordRequest.email).order_by(PasswordRequest.id)
+        ).all(),
+        questions=[(contest, list(items)) for contest, items in questions],
+    )
+
+
+@router.get("/inbox/count")
+def inbox_status(request: Request, db: Session = Depends(get_db)):
+    """開いたままのページが、件数を取り直すための API。"""
+    if not is_admin(request):
+        raise HTTPException(403)
+    return {"count": inbox_count(db)}
 
 
 @router.post("/password-requests/{request_id}/delete")
@@ -1039,11 +1062,13 @@ def delete_password_request(request_id: int, request: Request, db: Session = Dep
     db.execute(delete(PasswordRequest).where(PasswordRequest.id == request_id))
     db.commit()
     flash(request, "リクエストを消しました。", "success")
-    return redirect("/admin/users")
+    return redirect("/admin/inbox")
 
 
 @router.post("/users/{user_id}/password")
-def reset_password(user_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db)):
+def reset_password(
+    user_id: int, request: Request, password: str = Form(""), inbox: str = Form(""), db: Session = Depends(get_db),
+):
     if r := _guard(request):
         return r
     user = db.get(User, user_id)
@@ -1055,7 +1080,7 @@ def reset_password(user_id: int, request: Request, password: str = Form(""), db:
         set_password(db, user, password)
         db.commit()
         flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。新しいパスワードを本人に伝えてください。", "success")
-    return redirect("/admin/users")
+    return redirect("/admin/inbox" if inbox else "/admin/users")
 
 
 @router.post("/users/{user_id}/delete")
