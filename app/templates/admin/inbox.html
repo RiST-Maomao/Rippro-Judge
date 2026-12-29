@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_macros.html" import clarification %}
+{% block title %}リクエスト・質問{% endblock %}
+{% block head %}{% include "_katex.html" %}{% endblock %}
+{% block content %}
+<h1>リクエスト・質問</h1>
+{% if not inbox_count %}<p class="muted">対応していないリクエスト・質問はありません。</p>{% endif %}
+
+{% if requests %}
+<section class="card">
+  <h2>パスワードの再設定（{{ requests|length }}）</h2>
+  <p class="muted">再設定のメールが届かない人からのリクエストです。<strong>他人になりすましていることもあるので、本人かどうかを確かめてから</strong>変更し、新しいパスワードを本人に伝えてください。変更すると、リクエストは一覧から消えます。</p>
+  <div class="scroll-x">
+  <table class="table">
+    <thead><tr><th>日時</th><th>メールアドレス</th><th>ユーザー名</th><th>連絡先</th><th>新しいパスワード</th><th></th></tr></thead>
+    <tbody>
+    {% for r, u in requests %}
+      <tr>
+        <td>{{ r.created_at|jst("%m-%d %H:%M") }}</td>
+        <td>{{ r.email }}</td>
+        <td>{% if u %}{{ u.name }}{% if u.suspended %} <span class="badge badge-ng">利用停止中</span>{% endif %}{% else %}<span class="danger">登録なし</span>{% endif %}</td>
+        <td class="pre-line">{{ r.message }}</td>
+        <td>{% if u %}
+          <form method="post" action="/admin/users/{{ u.id }}/password" class="inline-form">
+            <input type="text" name="password" minlength="6" placeholder="新しいパスワード" autocomplete="off" required>
+            <button class="btn btn-small">変更</button>
+          </form>
+        {% else %}<span class="muted small">アドレスの打ち間違いかもしれません</span>{% endif %}</td>
+        <td>
+          <form method="post" action="/admin/password-requests/{{ r.id }}/delete" class="inline" onsubmit="return confirm('このリクエストを、パスワードを変えずに消しますか？')">
+            <button class="link danger">消す</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+
+{% set inbox = true %}
+{% for contest, items in questions %}
+<h2>{{ contest.name }} の質問（{{ items|length }}）</h2>
+<div data-math>
+{% for c in items %}
+  {% call clarification(c, show_team=True, show_problem=True) %}
+    {% include "admin/_answer_form.html" %}
+  {% endcall %}
+{% endfor %}
+</div>
+<p class="small"><a href="/admin/contests/{{ contest.id }}/clarifications">回答済みの質問とお知らせを見る</a></p>
+{% endfor %}
+{% endblock %}

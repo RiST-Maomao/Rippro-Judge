@@ -4,7 +4,7 @@
 <p><a href="/admin/contests/{{ contest.id }}">← {{ contest.name }} の管理に戻る</a></p>
 
 <h1>チーム（{{ teams|length }}）</h1>
-<p class="muted small">アカウントのパスワード再設定・削除は <a href="/admin/users">アカウント</a> から行えます（全コンテスト共通）。</p>
+<p class="muted small">アカウントの利用停止は <a href="/admin/users">ユーザー管理</a> から行えます（全コンテスト共通）。</p>
 {% if teams %}
 <table class="table">
   <thead><tr><th>#</th><th>チーム名</th><th>メンバー</th><th>招待コード</th><th>作成日時</th><th></th></tr></thead>
@@ -15,14 +15,14 @@
       <td>{{ t.name }}</td>
       <td>{% for m in t.members %}
           {{ m.name }} <span class="muted small">{{ m.email }}</span>
-          <form method="post" action="/admin/teams/{{ t.id }}/members/{{ m.id }}/remove" class="inline" onsubmit="return confirm('{{ m.name }} をチームから外しますか？')">
+          <form method="post" action="/admin/teams/{{ t.id }}/members/{{ m.id }}/remove" class="inline" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{ m.name }} をチームから外しますか？">
             <button class="link small">外す</button>
           </form>{% if not loop.last %}<br>{% endif %}
         {% else %}<span class="muted">なし</span>{% endfor %}</td>
       <td><code>{{ t.join_code }}</code></td>
       <td>{{ t.created_at|jst }}</td>
       <td>
-        <form method="post" action="/admin/teams/{{ t.id }}/delete" class="inline" onsubmit="return confirm('チーム「{{ t.name }}」とその提出を削除しますか？（メンバーのアカウントは残ります）')">
+        <form method="post" action="/admin/teams/{{ t.id }}/delete" class="inline" onsubmit="return confirm(this.dataset.confirm)" data-confirm="チーム「{{ t.name }}」とその提出を削除しますか？（メンバーのアカウントは残ります）">
           <button class="link danger">削除</button>
         </form>
       </td>

@@ -74,7 +74,7 @@ class Contest(Base):
 
 
 class User(Base):
-    """参加者個人のアカウント（メールアドレスでログインする）。"""
+    """参加者個人のアカウント（ユーザー名かメールアドレスでログインする）。"""
 
     __tablename__ = "users"
 
@@ -83,10 +83,36 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(64))
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # 言語 → 自分で決めたコードのひな形。変えていない言語は入れない。大きくなりうるので、使うときだけ読み込む
+    code_templates: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, deferred=True)
+    # 確認メールや再設定メールのリンクを開いて、このアドレスにメールが届くと分かっているか
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 利用停止中か。停止中はログインできない（所属・提出・順位は変えない）
+    suspended: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 最後に停止した日時と理由（管理者にだけ見せる。解除しても残す）
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suspend_reason: Mapped[str] = mapped_column(Text, default="")
+    # ユーザー名でのログインに失敗した回数と、それを数えた日（日本時間の YYYY-MM-DD）。日が変わると数え直す
+    login_failures: Mapped[int] = mapped_column(Integer, default=0)
+    login_failed_on: Mapped[str] = mapped_column(String(10), default="")
+    # ユーザー名を変更した回数（合計で何回までかは routes/auth.py）
+    name_changes: Mapped[int] = mapped_column(Integer, default=0)
 
     memberships: Mapped[list[TeamMember]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
+
+
+class PasswordRequest(Base):
+    """再設定メールが届かない人から管理者への、パスワードの再設定のリクエスト。対応したら消す。"""
+
+    __tablename__ = "password_request"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 打ち間違えていても管理者が気づけるよう、登録の無いアドレスでも受け付ける
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Team(Base):
@@ -282,6 +308,7 @@ class Clarification(Base):
     # お知らせを出した時刻、または質問に回答した時刻（未回答なら None）。未読の判定に使う
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    contest: Mapped[Contest] = relationship()
     problem: Mapped[Problem | None] = relationship()
     team: Mapped[Team | None] = relationship()
     user: Mapped[User | None] = relationship()

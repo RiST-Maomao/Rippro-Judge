@@ -1,4 +1,4 @@
-"""参加者向けの画面: コンテスト一覧・コンテストのトップ・問題・解説・提出・お知らせと質問・順位表。
+"""参加者向けの画面: ホーム・コンテスト一覧・コンテストのトップ・問題・解説・提出・お知らせと質問・順位表。
 
 URL はコンテストごとに /contests/{id}/... に分かれる。問題・提出はコンテストをまたいで一意な id を持つので
 /problems/{id} と /submissions/{id} のまま（所属コンテストは問題から分かる）。
@@ -15,7 +15,7 @@ from .. import config
 from ..auth import current_user, is_admin
 from ..clarifications import announcements, pick_problem, visible_clarifications
 from ..contest import (
-    ENDED, can_see_contest, can_submit, can_view_all_submissions, can_view_editorial, can_view_problems, contest_phase,
+    ENDED, RUNNING, can_see_contest, can_submit, can_view_all_submissions, can_view_editorial, can_view_problems, contest_phase,
     count_problems, freeze_time, group_contests, is_frozen, list_contests, list_problems, list_samples, team_of,
 )
 from ..db import get_db
@@ -26,7 +26,7 @@ from ..models import (
 )
 from ..standings import compute_standings
 from ..statement import STATEMENT_SECTIONS
-from ..timeutil import utcnow
+from ..timeutil import to_epoch_ms, utcnow
 from ..web import flash, redirect, render
 
 router = APIRouter()
@@ -35,10 +35,31 @@ HOME_ANNOUNCEMENTS = 3  # コンテストのトップに表示するお知らせ
 MAX_QUESTION_CHARS = 2000
 
 
-# ---------- コンテスト一覧・トップ ----------
+# ---------- ホーム・コンテスト一覧・コンテストのトップ ----------
 
 @router.api_route("/", methods=["GET", "HEAD"])
 def home(request: Request, db: Session = Depends(get_db)):
+    """ホーム。管理者にも、参加者から見えるコンテストだけを出す。"""
+    groups = group_contests(list_contests(db, admin=False))
+    user = current_user(request, db)
+    return render(
+        request, db, "top.html", groups=groups, now_ms=to_epoch_ms(utcnow()),
+        joined={c.id for c in groups[RUNNING] if team_of(db, user, c.id)},
+    )
+
+
+@router.get("/terms")
+def terms(request: Request, db: Session = Depends(get_db)):
+    return render(request, db, "terms.html", contact=config.CONTACT)
+
+
+@router.get("/privacy")
+def privacy(request: Request, db: Session = Depends(get_db)):
+    return render(request, db, "privacy.html", contact=config.CONTACT)
+
+
+@router.get("/contests")
+def contest_list(request: Request, db: Session = Depends(get_db)):
     admin = is_admin(request)
     return render(
         request, db, "contests.html", groups=group_contests(list_contests(db, admin)),
@@ -66,7 +87,7 @@ def _legacy_redirect(request: Request, db: Session, path: str):
     contests = list_contests(db, admin=False)
     if len(contests) == 1:
         return redirect(f"/contests/{contests[0].id}{path}")
-    return redirect("/")
+    return redirect("/contests")
 
 
 @router.get("/problems")

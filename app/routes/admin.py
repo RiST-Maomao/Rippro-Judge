@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 import threading
 from collections import Counter
@@ -14,8 +15,8 @@ from starlette.datastructures import FormData
 
 from .. import config
 from ..assets import detect_image_type, sanitize_asset_name
-from ..auth import hash_password, is_admin, verify_admin_password
-from ..clarifications import all_clarifications, pick_problem, unanswered_counts
+from ..auth import is_admin, verify_admin_password
+from ..clarifications import all_clarifications, inbox_count, pick_problem, unanswered_counts, unanswered_questions
 from ..contest import count_problems, is_frozen, list_contests, list_problems, list_samples
 from ..db import get_db
 from ..export import problem_json, testcases_zip
@@ -26,11 +27,12 @@ from ..judge.scheduler import cpu_lock
 from ..judge.worker import case_args, natural_key, worker
 from ..models import (
     AC, DEFAULT_MEMORY_LIMIT_MB, DEFAULT_TIME_LIMIT_MS, PENDING_STATUSES, WJ,
-    Clarification, Contest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
+    Clarification, Contest, PasswordRequest, Problem, ProblemAsset, Submission, SubmissionResult, Team, TeamMember, Testcase, User,
 )
 from ..statement import STATEMENT_SECTIONS, split_sections
 from ..timeutil import parse_jst_input, utcnow
 from ..web import flash, redirect, render, templates
+from .auth import password_error, set_password
 
 router = APIRouter(prefix="/admin")
 
@@ -88,7 +90,6 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
     return render(
         request, db, "admin/contests.html", contests=contests,
         team_counts=team_counts, problem_counts=count_problems(db), unanswered=unanswered_counts(db),
-        user_count=db.scalar(select(func.count()).select_from(User)),
     )
 
 
@@ -276,12 +277,12 @@ def _get_clarification(db: Session, clarification_id: int) -> Clarification:
 @router.post("/clarifications/{clarification_id}/answer")
 def answer_question(
     clarification_id: int, request: Request, answer: str = Form(""), is_public: str | None = Form(None),
-    db: Session = Depends(get_db),
+    inbox: str = Form(""), db: Session = Depends(get_db),
 ):
     if r := _guard(request):
         return r
     item = _get_clarification(db, clarification_id)
-    back = redirect(f"/admin/contests/{item.contest_id}/clarifications")
+    back = redirect("/admin/inbox" if inbox else f"/admin/contests/{item.contest_id}/clarifications")
     answer = answer.replace("\r\n", "\n").strip()
     if item.team_id is None or not answer:
         flash(request, "回答を入力してください。", "error")
@@ -327,6 +328,7 @@ _NUMBER_FIELDS = {
 }
 _CASE_FIELD = re.compile(r"(sample|case)-(new)?(\d+)-(name|input|output|note)")
 MAX_CASE_NAME = 100
+SUSPEND_REASON_MAX = 500
 MAX_ASSET_BYTES = 2 * 1024 * 1024
 MAX_FORM_ITEMS = 20_000  # 既定の 1000 では、大量のテストケースをまとめて登録・削除できない
 MAX_TEXT_BYTES = 64 * 1024 * 1024  # 既定の 1 MB では、大きい入力を欄に貼り付けられない
@@ -1028,19 +1030,108 @@ def users(request: Request, db: Session = Depends(get_db)):
     return render(request, db, "admin/users.html", users=rows)
 
 
-@router.post("/users/{user_id}/password")
-def reset_password(user_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db)):
+# ---------- リクエスト・質問 ----------
+
+@router.get("/inbox")
+def inbox(request: Request, db: Session = Depends(get_db)):
+    """まだ対応していない、パスワードの再設定のリクエストと、全コンテストの質問。"""
     if r := _guard(request):
         return r
+    questions = itertools.groupby(unanswered_questions(db), key=lambda c: c.contest)
+    return render(
+        request, db, "admin/inbox.html",
+        requests=db.execute(
+            select(PasswordRequest, User).outerjoin(User, User.email == PasswordRequest.email).order_by(PasswordRequest.id)
+        ).all(),
+        questions=[(contest, list(items)) for contest, items in questions],
+    )
+
+
+@router.get("/inbox/count")
+def inbox_status(request: Request, db: Session = Depends(get_db)):
+    """開いたままのページが、件数を取り直すための API。"""
+    if not is_admin(request):
+        raise HTTPException(403)
+    return {"count": inbox_count(db)}
+
+
+@router.post("/password-requests/{request_id}/delete")
+def delete_password_request(request_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    db.execute(delete(PasswordRequest).where(PasswordRequest.id == request_id))
+    db.commit()
+    flash(request, "リクエストを消しました。", "success")
+    return redirect("/admin/inbox")
+
+
+@router.post("/users/{user_id}/password")
+def reset_password(user_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db)):
+    """本人からの再設定のリクエストに応えて、パスワードを変える。リクエストの無い人のパスワードは変えられない。"""
+    if r := _guard(request):
+        return r
+    user = _get_user(db, user_id)
+    if db.scalar(select(PasswordRequest.id).where(PasswordRequest.email == user.email)) is None:
+        flash(request, f"{user.name}（{user.email}）からの再設定のリクエストが無いので、パスワードは変えられません。", "error")
+    elif error := password_error(password, password):
+        flash(request, error, "error")
+    else:
+        set_password(db, user, password)
+        db.commit()
+        flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。新しいパスワードを本人に伝えてください。", "success")
+    return redirect("/admin/inbox")
+
+
+def _get_user(db: Session, user_id: int) -> User:
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(404)
-    if len(password) < 6:
-        flash(request, "パスワードは 6 文字以上にしてください。", "error")
-    else:
-        user.password_hash = hash_password(password)
-        db.commit()
-        flash(request, f"{user.name}（{user.email}）のパスワードを変更しました。", "success")
+    return user
+
+
+@router.get("/users/{user_id}/suspend")
+def suspend_form(user_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    return render(request, db, "admin/suspend.html", target=_get_user(db, user_id), reason="", confirm_name="")
+
+
+@router.post("/users/{user_id}/suspend")
+def suspend_user(
+    user_id: int, request: Request, reason: str = Form(""), confirm_name: str = Form(""), db: Session = Depends(get_db),
+):
+    """アカウントを利用停止にする。所属・提出・順位には触らないので、解除すれば元どおりに使える。"""
+    if r := _guard(request):
+        return r
+    user = _get_user(db, user_id)
+    if user.suspended:
+        flash(request, f"{user.name}（{user.email}）は、すでに利用停止中です。", "info")
+        return redirect("/admin/users")
+    reason, confirm_name = reason.replace("\r\n", "\n").strip(), confirm_name.strip()
+    error = None
+    if not reason or len(reason) > SUSPEND_REASON_MAX:
+        error = f"理由を、{SUSPEND_REASON_MAX} 文字以内で入力してください。"
+    elif confirm_name != user.name:
+        error = "入力したユーザー名が違います。止める相手が合っているか確かめてください。"
+    if error:
+        flash(request, error, "error")
+        return render(
+            request, db, "admin/suspend.html", status_code=400, target=user, reason=reason, confirm_name=confirm_name,
+        )
+    user.suspended, user.suspended_at, user.suspend_reason = True, utcnow(), reason
+    db.commit()
+    flash(request, f"{user.name}（{user.email}）を利用停止にしました。", "success")
+    return redirect("/admin/users")
+
+
+@router.post("/users/{user_id}/unsuspend")
+def unsuspend_user(user_id: int, request: Request, db: Session = Depends(get_db)):
+    if r := _guard(request):
+        return r
+    user = _get_user(db, user_id)
+    user.suspended = False  # 停止した日時と理由は、後から見られるように残す
+    db.commit()
+    flash(request, f"{user.name}（{user.email}）の利用停止を解除しました。もう一度ログインすると使えます。", "success")
     return redirect("/admin/users")
 
 
@@ -1048,8 +1139,10 @@ def reset_password(user_id: int, request: Request, password: str = Form(""), db:
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     if r := _guard(request):
         return r
-    user = db.get(User, user_id)
-    if user is not None:
+    user = _get_user(db, user_id)
+    if not user.suspended:  # 元に戻せないので、まず利用停止にしてもらう
+        flash(request, "削除できるのは、利用停止中のアカウントだけです。", "error")
+    else:
         db.delete(user)  # 所属も消える。提出はチームのものとして残る
         db.commit()
         flash(request, f"アカウント {user.email} を削除しました。", "success")

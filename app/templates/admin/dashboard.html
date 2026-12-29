@@ -85,7 +85,7 @@
 <section class="card">
   <h2>コンテストの削除</h2>
   <form method="post" action="/admin/contests/{{ contest.id }}/delete" class="form inline-form"
-        onsubmit="return confirm('コンテスト「{{ contest.name }}」の問題・チーム・提出を全て削除します。元に戻せません。よろしいですか？')">
+        onsubmit="return confirm(this.dataset.confirm)" data-confirm="コンテスト「{{ contest.name }}」の問題・チーム・提出を全て削除します。元に戻せません。よろしいですか？">
     <input name="confirm_name" placeholder="確認のためコンテスト名を入力" required>
     <button class="btn btn-small btn-ghost danger" type="submit">削除する</button>
   </form>

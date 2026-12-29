@@ -11,7 +11,7 @@ from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from .contest import list_problems
-from .models import Clarification, Contest, Problem, Team
+from .models import Clarification, Contest, PasswordRequest, Problem, Team
 
 # 画面に出すのは問題記号と問題名だけなので、大きいことがある問題文や解説は読み込まない
 _WITH_PROBLEM = joinedload(Clarification.problem).load_only(Problem.label, Problem.title)
@@ -66,6 +66,21 @@ def unanswered_counts(db: Session) -> dict[int, int]:
         .where(Clarification.team_id.is_not(None), Clarification.published_at.is_(None))
         .group_by(Clarification.contest_id)
     ).all())
+
+
+def unanswered_questions(db: Session) -> list[Clarification]:
+    """全コンテストの未回答の質問（コンテストごとに、古い順）。"""
+    return list(db.scalars(
+        select(Clarification)
+        .options(_WITH_PROBLEM, *(joinedload(r) for r in (Clarification.contest, Clarification.team, Clarification.user)))
+        .where(Clarification.team_id.is_not(None), Clarification.published_at.is_(None))
+        .order_by(Clarification.contest_id, Clarification.id)
+    ))
+
+
+def inbox_count(db: Session) -> int:
+    """管理者がまだ対応していない、パスワードの再設定のリクエストと質問の数。"""
+    return db.scalar(select(func.count()).select_from(PasswordRequest)) + sum(unanswered_counts(db).values())
 
 
 def pick_problem(db: Session, contest: Contest, problem_id: str) -> Problem | None:

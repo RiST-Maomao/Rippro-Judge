@@ -5,9 +5,11 @@ import pytest
 from alembic import command
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from app import migrate
 from app.migrate import alembic_config, run_migrations
+from app.models import User
 
 
 def _engine(path):
@@ -55,7 +57,7 @@ def test_upgrade_legacy_db_keeps_data(tmp_path):
         assert len(conn.execute(text("SELECT join_code FROM team")).scalar()) == 8
         # 既存の提出が外部キーの連鎖削除で消えていない
         assert conn.execute(text("SELECT count(*) FROM submission")).scalar() == 1
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0009"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0014"
         # 後から追加した機能は、既存のコンテストでは全て「使わない」設定になる
         assert conn.execute(text(
             "SELECT freeze_minutes, revealed_at, practice_open, max_team_size FROM contest"
@@ -136,3 +138,20 @@ def test_upgrade_moves_team_membership(tmp_path):
         conn.execute(text(
             "INSERT INTO team (name, join_code, created_at, contest_id) VALUES ('えんじ', 'JKLM2345', :t, 8)"
         ), {"t": now})
+
+
+def test_existing_accounts_keep_default_templates(tmp_path):
+    engine = _engine(tmp_path / "users.db")
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0009")
+        conn.execute(text(
+            "INSERT INTO users (id, email, name, password_hash, created_at) VALUES (1, 'a@example.com', 'a', 'x', :t)"
+        ), {"t": datetime(2026, 12, 1)})
+    run_migrations(engine)
+    with Session(engine) as db:
+        user = db.get(User, 1)
+        assert (user.code_templates, user.email_verified) == ({}, False)
+        assert (user.suspended, user.suspended_at, user.suspend_reason) == (False, None, "")
+        assert (user.login_failures, user.login_failed_on, user.name_changes) == (0, "", 0)

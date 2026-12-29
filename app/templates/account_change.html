@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <p class="small"><a href="/account">← アカウント設定に戻る</a></p>
+  <h1>{{ title }}</h1>
+  {% set left = name_changes_max - user.name_changes %}
+  {% if item == "name" and left <= 0 %}
+  <p>ユーザー名を変更できるのは {{ name_changes_max }} 回までです。もう変更できません。</p>
+  {% else %}
+  {% if item == "name" %}<p>変更できるのは、あと <strong>{{ left }} 回</strong>です。</p>{% endif %}
+  <form method="post" action="/account/{{ item }}" class="form">
+    {% if item == "email" %}
+    <label>現在のメールアドレス<input type="email" value="{{ user.email }}" disabled></label>
+    <label>新しいメールアドレス<input type="email" name="email" value="{{ email }}" maxlength="254" autocomplete="off" required autofocus></label>
+    {% elif item == "name" %}
+    <label>現在のユーザー名<input value="{{ user.name }}" disabled></label>
+    <label>新しいユーザー名<input name="name" value="{{ name }}" maxlength="32" autocomplete="off" required autofocus></label>
+    {% endif %}
+    <label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required {{ 'autofocus' if item == "password" }}></label>
+    <p class="small forgot"><a href="/password/forgot">パスワードを忘れた場合</a></p>
+    {% if item == "password" %}
+    <label>新しいパスワード（6 文字以上）<input type="password" name="password" minlength="6" autocomplete="new-password" required></label>
+    <label>新しいパスワード（確認）<input type="password" name="confirm" minlength="6" autocomplete="new-password" required></label>
+    {% endif %}
+    <button class="btn" type="submit">変更する</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

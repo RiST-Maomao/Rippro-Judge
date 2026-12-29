@@ -56,31 +56,13 @@
     badgeEl.hidden = n === 0;
   }
 
-  function showToast(message) {
-    document.querySelector(".toast")?.remove();
-    const toast = document.createElement("div");
-    toast.className = "toast";
-    toast.setAttribute("role", "status");
-    const link = document.createElement("a");
-    link.href = noticesUrl;
-    link.textContent = "確認する";
-    const close = document.createElement("button");
-    close.type = "button";
-    close.className = "link";
-    close.textContent = "閉じる";
-    close.addEventListener("click", () => {
-      sessionStorage.setItem(DISMISSED_KEY, String(latest()));
-      toast.remove();
-    });
-    toast.append(message, link, close);
-    document.body.appendChild(toast);
-  }
-
   // 参加者: まだ読んでも閉じてもいないお知らせ・回答があれば知らせる（終了後はバッジだけ）
   function notifyUnread() {
     if (status.unanswered !== null || !(status.phase in TIMER_LABELS)) return;
     const known = Math.max(seen(), Number(sessionStorage.getItem(DISMISSED_KEY) || 0));
-    if (latest() > known) showToast("新しいお知らせ・回答があります。");
+    if (latest() > known) {
+      showToast("新しいお知らせ・回答があります。", noticesUrl, () => sessionStorage.setItem(DISMISSED_KEY, String(latest())));
+    }
   }
 
   // ---------- 開いている間の更新 ----------
@@ -103,7 +85,7 @@
     renderTime();
     renderBadge();
     notifyUnread();
-    if (status.unanswered > previous.unanswered) showToast("新しい質問が届きました。");
+    if (status.unanswered > previous.unanswered) showToast("新しい質問が届きました。", noticesUrl);
   }
 
   // お知らせのページを開いたら、そこに載っているものは読んだことにする
@@ -127,4 +109,33 @@
     const active = status.phase in TIMER_LABELS && document.visibilityState === "visible";
     if (active && Date.now() - polledAt >= POLL_MS) poll();
   }, 1000);
+})();
+
+// メニューの「コードテスト・提出」は、問題文を見ながら使えるように、別のタブで開く
+(function () {
+  const NAME = "rippro-code-test-tab";
+  const link = document.querySelector("[data-code-test-tab]");
+  const onCodeTest = /^\/contests\/\d+\/submit$/.test(location.pathname);
+  // 名前は、別のページに移ってもタブに残る。問題文などを見ているときは、もうコードテスト用のタブではない
+  // （提出の結果は、コードテストから移ってきたものなので、そのまま使い回す）
+  if (window.name === NAME && !onCodeTest && !location.pathname.startsWith("/submissions/")) window.name = "";
+  if (!link || onCodeTest) return; // コードテストのページの中では、ふつうのリンクとして使う
+
+  link.addEventListener("click", (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (window.name === NAME) window.name = ""; // 今のタブではなく、別のタブで開く
+    // 空の URL で開くと、すでに開いているタブは中身（標準入力や結果）を保ったまま手に入る
+    const tab = window.open("", NAME);
+    if (!tab) return; // ブラウザに止められたら、このページで開く
+    e.preventDefault();
+    const url = new URL(link.href);
+    const problemId = url.searchParams.get("problem_id");
+    const select = tab.location.pathname === url.pathname && tab.document.querySelector("#submit-form select[name=problem_id]");
+    if (!select) tab.location.href = url;
+    else if (problemId && select.value !== problemId) { // 開いてあるタブの問題を、今見ている問題に合わせる
+      select.value = problemId;
+      select.dispatchEvent(new Event("change"));
+    }
+    tab.focus();
+  });
 })();

@@ -75,11 +75,10 @@ code { background: var(--soft-2); padding: 0 .3em; border-radius: 4px; }
 /* header */
 .topbar { background: var(--card); border-bottom: 3px solid var(--primary); }
 .topbar-inner { display: flex; align-items: center; gap: 24px; min-height: 56px; flex-wrap: wrap; }
-.brand { font-weight: 700; font-size: 1.1rem; color: var(--text); text-decoration: none; }
+.brand { font-weight: 700; font-size: 1.1rem; color: var(--accent); text-decoration: none; }
 .nav { display: flex; gap: 2px 16px; flex: 1; flex-wrap: wrap; }
 .nav a { color: var(--text); text-decoration: none; white-space: nowrap; }
 .nav a:hover { color: var(--accent); }
-.nav-admin { color: var(--accent) !important; font-weight: 600; }
 .account { display: flex; align-items: center; gap: 12px; }
 @media (max-width: 900px) { /* 1 行に入らないので、残り時間と名前を上の段、メニューを下の段に分ける */
   .topbar-inner { gap: 4px 16px; padding-top: 8px; padding-bottom: 8px; }
@@ -124,6 +123,8 @@ textarea.code, .code-block, .code { font-family: ui-monospace, "Cascadia Code", 
 .card-head { display: flex; justify-content: space-between; align-items: center; }
 .card-head h2 { margin: 0; }
 .narrow { max-width: 440px; margin: 32px auto; }
+.legal { max-width: 760px; margin: 32px auto; }
+.legal li { margin: .35em 0; }
 .subnav { display: flex; gap: 18px; margin-bottom: 8px; }
 .card-inner { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
 .card-inner h3 { margin: 0; font-size: 1rem; }
@@ -157,6 +158,7 @@ textarea.code, .code-block, .code { font-family: ui-monospace, "Cascadia Code", 
 /* tables */
 .table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
 .table th, .table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.table button { white-space: nowrap; }
 .table thead th { background: var(--soft-2); font-size: .88rem; }
 .table .num { text-align: right; white-space: nowrap; }
 .table.kv { width: auto; min-width: 400px; }
@@ -240,11 +242,23 @@ tr.solved td { background: var(--ac-row); }
 .syntax-error { color: var(--danger); }
 .code-editor { height: 420px; border: 1px solid var(--field-line); border-radius: 6px; overflow: hidden; }
 .actions-left { display: flex; flex-wrap: wrap; gap: .5rem; }
+.forgot { margin: -8px 0 0; }
+.account-info { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 20px; margin: 0 0 16px; }
+.account-info dt { color: var(--muted); }
+.account-info dd { margin: 0; overflow-wrap: anywhere; }
+.account-info .account-name { color: var(--accent); font-size: 1.4rem; font-weight: 600; line-height: 1.4; }
+.account-info dd .badge, .account-info dd form { margin-left: .6rem; }
+.template-actions { display: flex; align-items: center; gap: 1rem; }
+.template-actions [data-reset-template] { align-self: flex-start; margin: -6px 0 0 auto; font-size: .85rem; }
+.team-list summary { cursor: pointer; white-space: nowrap; }
+.team-list ul { max-height: 12em; overflow-y: auto; margin: .35rem 0 0; padding-left: 1.2rem; }
+.suspend-cell { min-width: 7.5em; }
+.pre-line { white-space: pre-line; overflow-wrap: anywhere; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-bottom: 1rem; }
 .filters label { display: flex; align-items: center; gap: .5rem; }
 .filters select, .filters input { width: auto; }
 .custom-run { display: flex; flex-direction: column; gap: .5rem; }
-.custom-run[hidden] { display: none; }
+.custom-run[hidden], .field[hidden] { display: none; }
 .custom-run textarea { resize: vertical; }
 .custom-run pre { margin: 0; min-height: 8em; max-height: 420px; }
 .test-results:empty { display: none; }

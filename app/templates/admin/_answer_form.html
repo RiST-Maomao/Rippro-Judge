@@ -1,4 +1,5 @@
 <form method="post" action="/admin/clarifications/{{ c.id }}/answer" class="form answer-form">
+  {% if inbox %}<input type="hidden" name="inbox" value="1">{% endif %}
   <label>回答<textarea name="answer" rows="2" required>{{ c.answer }}</textarea></label>
   <div class="actions-left">
     <button class="btn btn-small" type="submit">回答する</button>

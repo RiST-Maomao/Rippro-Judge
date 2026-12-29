@@ -27,7 +27,7 @@ def admin():
 
 def user_client(email, name, password="pass1234"):
     c = TestClient(app)
-    r = c.post("/register", data={"email": email, "name": name, "password": password})
+    r = c.post("/register", data={"agree": "1", "email": email, "name": name, "password": password})
     assert r.status_code == 200, r.text
     return c
 
@@ -86,14 +86,14 @@ def test_full_flow(admin):
     alice = user_client("alice@example.com", "Alice")
     bob = user_client("bob@example.com", "Bob")
     carol = user_client("carol@example.com", "Carol")
-    r = TestClient(app).post("/register", data={"email": "ALICE@example.com", "name": "x", "password": "xxxxxx"})
+    r = TestClient(app).post("/register", data={"agree": "1", "email": "ALICE@example.com", "name": "x", "password": "xxxxxx"})
     assert r.status_code == 400  # 大文字小文字違いも重複
-    r = TestClient(app).post("/register", data={"email": "not-an-email", "name": "x", "password": "xxxxxx"})
+    r = TestClient(app).post("/register", data={"agree": "1", "email": "not-an-email", "name": "x", "password": "xxxxxx"})
     assert r.status_code == 400
-    r = TestClient(app).post("/login", data={"email": "alice@example.com", "password": "wrong"})
+    r = TestClient(app).post("/login", data={"login": "alice@example.com", "password": "wrong"})
     assert r.status_code == 400
     c = TestClient(app)
-    assert c.post("/login", data={"email": "Alice@Example.com", "password": "pass1234"}).status_code == 200
+    assert c.post("/login", data={"login": "Alice@Example.com", "password": "pass1234"}).status_code == 200
 
     # コンテスト一覧に表示される
     assert "新歓コンテスト" in alice.get("/").text
@@ -206,19 +206,19 @@ def test_two_contests_at_once(admin):
 
     # 公開中のコンテストが複数あると、旧 URL はコンテスト一覧へ
     r = frank.get("/standings", follow_redirects=False)
-    assert r.headers["location"] == "/"
+    assert r.headers["location"] == "/contests"
 
 
 def test_hidden_contest(admin):
     cid = new_contest(admin, "準備中のコンテスト", visible=False)
     pid = new_problem(admin, cid, "A", "準備中の問題")
     henry = user_client("henry@example.com", "Henry")
-    assert "準備中のコンテスト" not in henry.get("/").text
+    assert "準備中のコンテスト" not in henry.get("/").text + henry.get("/contests").text
     assert henry.get(f"/contests/{cid}").status_code == 404
     assert henry.get(f"/problems/{pid}").status_code == 404
     assert henry.post(f"/contests/{cid}/team/create", data={"team_name": "x"}).status_code == 404
     # 管理者には見える（動作確認できる）
-    assert "準備中のコンテスト" in admin.get("/").text
+    assert "準備中のコンテスト" in admin.get("/contests").text and "準備中のコンテスト" not in admin.get("/").text
     assert "非公開" in admin.get(f"/contests/{cid}").text
 
     # 削除は確認のコンテスト名が一致したときだけ
@@ -692,7 +692,7 @@ def test_publish_requires_ac_check(admin):
     def publish(**data):
         return save(visible="1", **data)
 
-    def badge(client, path="/") -> str:
+    def badge(client, path="/contests") -> str:
         """一覧の、このコンテストの行。"""
         return client.get(path).text.split("公開前のコンテスト", 1)[1].split("</tr>", 1)[0]
 
